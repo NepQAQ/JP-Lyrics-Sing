@@ -3,7 +3,7 @@ import { $, toast, bus, setStatus, sleep, normText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderSong, renderLineContent, rerenderAllLines, applyDisplayClasses } from './render.js';
-import { analyzeText, ensureTokenizer, wordsMatchText, fallbackWords, rubyPlainText } from './analyzer.js';
+import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, fallbackWords, rubyPlainText } from './analyzer.js';
 import { loadSongAudio, lyricTime, seekLyric, syncHighlight } from './player.js';
 import { isCoarseTiming } from './timing.js';
 import { isEnglish, isKorean, isWordMarks } from './english.js';
@@ -99,7 +99,8 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
   const gen = ++analysisGen;
   const todo = song.lines.filter(ln => {
     if (force || onlyUnedited) return !ln.wordsEdited;
-    return !wordsMatchText(ln.words, ln.text);
+    // 旧版本把歌词里的简体字分析成了「没有读音的词」：这些行也重新分析一次
+    return !wordsMatchText(ln.words, ln.text) || (!ln.wordsEdited && hasUnreadWords(ln.words));
   });
   if (!todo.length) return;
   setStatus(`正在加载日语词典…（首次约 17MB）`);

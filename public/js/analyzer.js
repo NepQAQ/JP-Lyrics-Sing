@@ -6,6 +6,9 @@
 // 约束：words.map(w => w.t).join('') === line.text （编辑器依赖它做字符级切分）
 import { toHiragana, kanaToRomaji, wordKanaToRomaji, RE_KANA_ONLY, RE_PUNCT, hasKanji } from './kana.js';
 
+// 歌词原文里的简体字（见 / 梦 / 运…）→ 日本汉字：只用于分词，词面仍保留原文
+import { normalizeKanji } from './kanji-normalize.js';
+
 const DICT_PATH = '/dict/';
 
 // 原项目内置的常见误读修正（kuromoji-IPADIC 在歌词里常读错）
@@ -149,19 +152,37 @@ function tokensToWord(tokens) {
   return { t, k, r };
 }
 
-/** 文本 → token 列表（词典条目作为伪 token 强制插入） */
+/** 文本 → token 列表（词典条目作为伪 token 强制插入）
+ *
+ * 分词前先把词典不认识的简体字换成对应的日本汉字（见→見、梦→夢、运→運，逐字等长），
+ * 否则这些字会整段变成「没有读音的词」，罗马音行里直接出现汉字。
+ * 分词完再把每个词的词面换回原文，保证 words.map(w => w.t).join('') === line.text。 */
 function tokenize(text) {
+  const norm = normalizeKanji(text);
   const out = [];
-  for (const seg of splitByDict(text)) {
+  let off = 0;
+  for (const seg of splitByDict(norm)) {
+    const len = seg.text.length;
+    const surface = text.slice(off, off + len);
     if (seg.entry) {
       out.push({
-        surface_form: seg.text, pos: '名詞', pos_detail_1: '一般', basic_form: seg.text,
+        surface_form: surface, pos: '名詞', pos_detail_1: '一般', basic_form: surface,
         reading: seg.entry.k, forcedKana: toHiragana(seg.entry.k), forcedRomaji: seg.entry.r || '',
         fixed: seg.entry.fixed,
       });
     } else {
-      out.push(...tokenizer.tokenize(seg.text));
+      const toks = tokenizer.tokenize(seg.text);
+      let pos = off;
+      for (const tok of toks) {
+        const n = tok.surface_form.length;
+        tok.surface_form = text.slice(pos, pos + n);
+        pos += n;
+      }
+      // 理论上不会发生：分词结果拼起来不等于输入时，退回按原文分词
+      if (pos !== off + len) { toks.length = 0; toks.push(...tokenizer.tokenize(surface)); }
+      out.push(...toks);
     }
+    off += len;
   }
   return out;
 }
@@ -269,6 +290,11 @@ export function wordsMatchText(words, text) {
   return Array.isArray(words) && words.map(w => w.t).join('') === String(text || '');
 }
 
+/** 分词结果里是否还有「没有读音、罗马音直接是汉字」的词（旧版本分析过的歌会这样），有则需要重新分析 */
+export function hasUnreadWords(words) {
+  return Array.isArray(words) && words.some(w => !w.p && hasKanji(w.r || ''));
+}
+
 /** 整行罗马音：手动覆盖优先，否则由单词拼接 */
 export function lineRomaji(line) {
   if (line.romaji) return line.romaji;
@@ -292,7 +318,7 @@ export async function readingFor(surface) {
 /** 动词 / 形容词的原形（辞书形），用于单词本：触った → {base: '触る', baseKana: 'さわる'}；不是活用词或已是原形时返回 null。需要分词器已加载。 */
 export function baseFormOf(surface) {
   if (!tokenizer || !surface) return null;
-  const toks = tokenizer.tokenize(surface);
+  const toks = tokenizer.tokenize(normalizeKanji(surface));
   const i = toks.findIndex(t => ['動詞', '形容詞'].includes(t.pos) && t.pos_detail_1 !== '非自立');
   if (i < 0) return null;
   const tk = toks[i];

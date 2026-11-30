@@ -102,10 +102,43 @@ export function clearReadingRange(marks, a, b) {
   return out;
 }
 
+/** 连续被划掉的字母段合并为一个 .en-slash-run 包裹（渲染为一条贯穿长斜线）；孤立字母单独成段，外观与原单字母斜杠一致。 */
+function runsHTML(chars, set) {
+  let html = '';
+  let i = 0;
+  while (i < chars.length) {
+    if (set.has(i)) {
+      let j = i;
+      while (j + 1 < chars.length && set.has(j + 1)) j++;
+      html += '<span class="en-slash-run">';
+      for (let k = i; k <= j; k++) html += `<span class="en-ltr slashed">${escapeHTML(chars[k])}</span>`;
+      html += '</span>';
+      i = j + 1;
+    } else {
+      html += `<span class="en-ltr">${escapeHTML(chars[i])}</span>`;
+      i++;
+    }
+  }
+  return html;
+}
+
+/**
+ * 按字母包 span；划掉的连续字母段合并为 .en-slash-run（一条长斜线）。
+ * alwaysWrap：无划掉时也逐字母包 span（英语原文行既有行为）；默认无标记返回转义原文。
+ */
+export function lettersHTML(text, slash, alwaysWrap = false) {
+  const chars = [...String(text ?? '')];
+  const set = new Set(
+    Array.isArray(slash) ? slash.filter(n => Number.isInteger(n) && n >= 0 && n < chars.length) : []);
+  if (!set.size) {
+    return alwaysWrap
+      ? chars.map(ch => `<span class="en-ltr">${escapeHTML(ch)}</span>`).join('')
+      : escapeHTML(chars.join(''));
+  }
+  return runsHTML(chars, set);
+}
+
 /** 读音文本按字母包 span（仅存在划掉时）；无标记时返回转义原文，与现有输出保持一致。 */
 export function readingLettersHTML(text, slash) {
-  const chars = [...String(text ?? '')];
-  if (!Array.isArray(slash) || !slash.length) return escapeHTML(chars.join(''));
-  return chars.map((ch, off) =>
-    `<span class="en-ltr${slash.includes(off) ? ' slashed' : ''}">${escapeHTML(ch)}</span>`).join('');
+  return lettersHTML(text, slash, false);
 }

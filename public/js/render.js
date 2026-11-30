@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { rubyHTML } from './kana.js';
 import { lineRomaji } from './analyzer.js';
 import { getWords, isEnglish, isKorean, isWordMarks, readingLineField } from './english.js';
-import { getReadingMarks, readingLettersHTML, ARC_HTML } from './romarks.js';
+import { getReadingMarks, readingLettersHTML, lettersHTML, ARC_HTML } from './romarks.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
 import { romanizeWord } from './korean.js';
 
@@ -59,8 +59,7 @@ function englishJpHTML(line, { inline = false } = {}) {
     const ci = color++;
     const m = w.m || {};
     const slash = Array.isArray(m.slash) ? m.slash : [];
-    const letters = ko ? escapeHTML(w.t) : [...w.t].map((ch, off) =>
-      `<span class="en-ltr${slash.includes(off) ? ' slashed' : ''}">${escapeHTML(ch)}</span>`).join('');
+    const letters = ko ? escapeHTML(w.t) : lettersHTML(w.t, slash, true);
     const cls = ['w', 'en-word', `c${ci % 4}`];
     if (m.hl) cls.push(`hl-${m.hl}`);
     if (m.box) cls.push('mk-box');

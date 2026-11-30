@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   readingMarksField, readingWordText, getReadingMarks, normalizeReadingMarks,
   remapReadingMarks, toggleReadingSlash, setReadingLinkOn, clearReadingRange,
-  readingLettersHTML, ARC_HTML,
+  readingLettersHTML, lettersHTML, ARC_HTML,
 } from '../public/js/romarks.js';
 import { romanizeWord } from '../public/js/korean.js';
 import { state } from '../public/js/state.js';
@@ -114,20 +114,54 @@ test('remapReadingMarks 合并（3 词并 1）与拆分（1 词拆 3）后平移
   assert.deepEqual(remapReadingMarks(marks, 10, 12, 1), marks);
 });
 
-test('readingLettersHTML：无划掉 = 转义原文；有划掉 = 字母 span', () => {
+test('readingLettersHTML：无划掉 = 转义原文；有划掉 = 字母 span（划掉段包 en-slash-run）', () => {
   assert.equal(readingLettersHTML('yume', null), 'yume');
   assert.equal(readingLettersHTML('yume', []), 'yume');
   assert.equal(readingLettersHTML('a<b', null), 'a&lt;b');
   const html = readingLettersHTML('yume', [1, 3]);
   assert.equal(html,
     '<span class="en-ltr">y</span>'
-    + '<span class="en-ltr slashed">u</span>'
+    + '<span class="en-slash-run"><span class="en-ltr slashed">u</span></span>'
     + '<span class="en-ltr">m</span>'
-    + '<span class="en-ltr slashed">e</span>');
+    + '<span class="en-slash-run"><span class="en-ltr slashed">e</span></span>');
   // 代理对（谚文）按字位计数
   const ko = readingLettersHTML('사랑', [1]);
   assert.equal(ko,
-    '<span class="en-ltr">사</span><span class="en-ltr slashed">랑</span>');
+    '<span class="en-ltr">사</span><span class="en-slash-run"><span class="en-ltr slashed">랑</span></span>');
+});
+
+test('readingLettersHTML：连续划掉的字母段合并为一个 run（整段一条长斜线）', () => {
+  // night 划掉 igh（3 个连续字母）→ 一个 run 包裹整段
+  assert.equal(readingLettersHTML('night', [1, 2, 3]),
+    '<span class="en-ltr">n</span>'
+    + '<span class="en-slash-run">'
+    + '<span class="en-ltr slashed">i</span><span class="en-ltr slashed">g</span><span class="en-ltr slashed">h</span>'
+    + '</span>'
+    + '<span class="en-ltr">t</span>');
+  // 全词划掉 → 整词一个 run
+  assert.equal(readingLettersHTML('ok', [0, 1]),
+    '<span class="en-slash-run"><span class="en-ltr slashed">o</span><span class="en-ltr slashed">k</span></span>');
+  // 两段连续 + 中间未划掉 → 两个独立 run（取消中间字母后长条正确拆分）
+  assert.equal(readingLettersHTML('abcde', [0, 1, 3, 4]),
+    '<span class="en-slash-run"><span class="en-ltr slashed">a</span><span class="en-ltr slashed">b</span></span>'
+    + '<span class="en-ltr">c</span>'
+    + '<span class="en-slash-run"><span class="en-ltr slashed">d</span><span class="en-ltr slashed">e</span></span>');
+  // 越界 / 非整数偏移忽略，全部失效则退回转义原文（旧数据容错）
+  assert.equal(readingLettersHTML('abc', [5, -1, 1.5]), 'abc');
+  assert.equal(readingLettersHTML('abc', [0, 5, -1, 1.5]),
+    '<span class="en-slash-run"><span class="en-ltr slashed">a</span></span><span class="en-ltr">b</span><span class="en-ltr">c</span>');
+  // 偏移乱序输入按位置归段
+  assert.equal(readingLettersHTML('ab', [1, 0]),
+    '<span class="en-slash-run"><span class="en-ltr slashed">a</span><span class="en-ltr slashed">b</span></span>');
+});
+
+test('lettersHTML：alwaysWrap 无划掉时也逐字母包 span（英语原文行既有行为）', () => {
+  assert.equal(lettersHTML('ok', null, true),
+    '<span class="en-ltr">o</span><span class="en-ltr">k</span>');
+  assert.equal(lettersHTML('ok', [0], true),
+    '<span class="en-slash-run"><span class="en-ltr slashed">o</span></span><span class="en-ltr">k</span>');
+  assert.equal(lettersHTML('a<b', null, true),
+    '<span class="en-ltr">a</span><span class="en-ltr">&lt;</span><span class="en-ltr">b</span>');
 });
 
 test('ARC_HTML 是绝对定位弧（类名与英语一致）', () => {

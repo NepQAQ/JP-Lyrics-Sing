@@ -347,11 +347,12 @@ body:not(.lang-en):not(.lang-ko) [data-lang="wm"] { display: none !important; }
 body.lang-en .jp, body.lang-ko .jp { font-family: var(--font); font-weight: 600; letter-spacing: 0; }
 body.lang-en .jp .en-word, body.lang-ko .jp .en-word { position: relative; display: inline-block; }
 .en-ltr { position: relative; display: inline-block; }
-/* 划掉：穿过字母的粉红斜线（不发音字母） */
-.en-ltr.slashed::after {
-  content: ""; position: absolute; left: -12%; right: -12%; top: 52%; height: 2px;
-  background: #e0457b; transform: rotate(-30deg); transform-origin: center;
-  border-radius: 2px; pointer-events: none;
+/* 划掉：连续划掉的字母段合并为一条贯穿的粉红长斜线（绝对定位覆盖层，不占文本流宽度，词距不受影响） */
+.en-slash-run { position: relative; display: inline-block; }
+.en-slash-run::after {
+  content: ""; position: absolute; left: 50%; top: 52%; width: 124%;
+  height: 2px; background: #e0457b; transform: translateX(-50%) rotate(-30deg);
+  transform-origin: center; border-radius: 2px; pointer-events: none;
 }
 /* 连音：词边界上方红色 ⌒（绝对定位覆盖层，不占文本流宽度，词间距不受影响） */
 .liaison-arc {

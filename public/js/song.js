@@ -137,10 +137,12 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
       }
       cache.set(key, words);
     }
+    const staleRoMarks = !!ln.roMarks;
     ln.words = JSON.parse(JSON.stringify(words));
     if (onlyUnedited || force) ln.romaji = ln.wordsEdited ? ln.romaji : null;
+    if (staleRoMarks) ln.roMarks = null; // 重分析后词序号变化，罗马音行标记失效
     renderLineContent(ln);
-    pending.push({ id: ln.id, words: ln.words, ...(onlyUnedited || force ? { romaji: ln.romaji || null } : {}) });
+    pending.push({ id: ln.id, words: ln.words, ...(staleRoMarks ? { roMarks: null } : {}), ...(onlyUnedited || force ? { romaji: ln.romaji || null } : {}) });
     if (pending.length >= 40) await flush();
     if (i % 8 === 7) {
       setStatus(`分词分析 ${i + 1}/${todo.length}`);

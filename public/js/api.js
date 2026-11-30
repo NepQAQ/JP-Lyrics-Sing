@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
   longLineChars: 14,
   showFurigana: true,
   showRomaji: true,
+  showEnIpa: true,        // 英语：音标行显示开关
+  showKoRo: true,         // 韩语：罗马字行显示开关
   showZh: true,
   kanaScript: 'hiragana',   // 注音显示：hiragana | katakana
   playbackRate: 1.0,
@@ -50,7 +52,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual']);
-const LINE_FIELDS = new Set(['time', 'end', 'text', 'zh', 'words', 'wordsEdited', 'romaji', 'ruby', 'wordTiming', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji']);
+const LINE_FIELDS = new Set(['time', 'end', 'text', 'zh', 'words', 'wordsEdited', 'romaji', 'ruby', 'wordTiming', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']);
 
 const EXT_MIME = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac',
@@ -807,6 +809,8 @@ function lineSummary(before, after) {
     parts.push(bw === aw ? '读音/标记' : '分词');
   }
   if (wmSig(before) !== wmSig(after)) parts.push('注音/标记');
+  if (marksSig(before.roMarks) !== marksSig(after.roMarks)
+    || marksSig(before.koRoMarks) !== marksSig(after.koRoMarks)) parts.push('读音标记');
   if (before.romaji !== after.romaji) parts.push('罗马音');
   if (before.enIpa !== after.enIpa || before.koRomaji !== after.koRomaji) parts.push('注音');
   if (before.zh !== after.zh) parts.push('中文');
@@ -818,6 +822,11 @@ function wmSig(line) {
   const words = line.enWords || line.koWords;
   if (!words) return '';
   return words.map((w) => [w.t ?? '', w.p ?? 0, w.r ?? ''].join('\u0000')).join('\u0001');
+}
+
+function marksSig(marks) {
+  if (!marks || typeof marks !== 'object') return '';
+  return JSON.stringify(marks);
 }
 
 /** 按行 ID 局部更新歌词行。lines: [{id, ...要修改的字段}]；record=true 写入编辑历史。 */
@@ -900,7 +909,7 @@ async function replaceLyrics(id, payload) {
           ln.id = old.id;
           usedIds.add(old.id);
         }
-        for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji']) {
+        for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']) {
           const empty = (v) => v == null || v === false || v === '';
           if (empty(ln[k]) && !empty(old[k])) ln[k] = deepClone(old[k]);
         }

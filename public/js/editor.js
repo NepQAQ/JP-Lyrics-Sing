@@ -16,6 +16,7 @@ import { lineStart } from './timing.js';
 import { getWords, isEnglish, isKorean, isWordMarks, marksField, marksFromWords, wordsField, readingLineField, stripWmWords, wmStructureChanged, wmSplitWord, segmentEnglish } from './english.js';
 import { segmentKorean, romanizeWord } from './korean.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
+import { readingMarksField, getReadingMarks, normalizeReadingMarks, remapReadingMarks, toggleReadingSlash, setReadingLinkOn, clearReadingRange, readingWordText } from './romarks.js';
 
 const HL_COLORS = [
   { key: 'y', label: '黄' }, { key: 'g', label: '绿' }, { key: 'b', label: '蓝' },
@@ -165,8 +166,12 @@ function positionToolbar(line) {
   $('#wt-box').classList.toggle('active', !!m.box);
   $('#wt-link').classList.toggle('active', !!m.link);
   $('#wt-brk').classList.toggle('active', !!m.brk);
+  const rm = getReadingMarks(line)[sel.a] || {};
+  const slashArr = isEnglish() ? m.slash : rm.slash;
   const slashBtn = $('#wt-slash');
-  if (slashBtn) slashBtn.classList.toggle('active', Array.isArray(m.slash) && m.slash.length > 0);
+  if (slashBtn) slashBtn.classList.toggle('active', Array.isArray(slashArr) && slashArr.length > 0);
+  const roLinkBtn = $('#wt-ro-link');
+  if (roLinkBtn) roLinkBtn.classList.toggle('active', !!rm.link);
   $('#wt-note-row').hidden = true;
   const slashRow = $('#wt-slash-row');
   if (slashRow) slashRow.hidden = true;
@@ -198,28 +203,62 @@ function wmAutoReading(w) {
   return dict ? (lookupIPA(w.t, dict) || '') : '';
 }
 
-async function applyToSelection(mutator, kind, note) {
+async function applyToSelection(mutator, kind, note, readCleanup) {
   const line = lineById(sel.lineId);
   if (!line) return;
   const words = clone(getWords(line));
+  const beforeTexts = words.map(w => w?.t ?? '').join('\u0001');
   const res = mutator(words);
   const next = res instanceof Promise ? await res : res;
   try {
+    // 读音行标记（日语罗马音 / 韩语罗马字上的划掉 / 连音）：
+    // 「清除」时清理选择区间；词面结构（合并 / 拆分）变化时按区间重排到新词序号
+    const rf = readingMarksField();
+    const readingPatch = {};
+    if (rf) {
+      const stored = line[rf] || {};
+      let marks = null;
+      if (readCleanup) marks = readCleanup(clone(stored));
+      else if (next.map(w => w?.t ?? '').join('\u0001') !== beforeTexts) {
+        const count = (sel.b - sel.a + 1) + (next.length - words.length);
+        marks = remapReadingMarks(stored, sel.a, sel.b, count);
+      }
+      if (marks) {
+        const clean = normalizeReadingMarks(marks);
+        const afterVal = Object.keys(clean).length ? clean : null;
+        if (JSON.stringify(afterVal) !== JSON.stringify(line[rf] ?? null)) readingPatch[rf] = afterVal;
+      }
+    }
     if (isWordMarks()) {
       // 英语 / 韩语：标记按词序号单独持久化（enMarks / koMarks），不改动日语 words；
       // 结构与日语 words 无关，但在本语言下做过合并 / 拆分 / 改读音时把词表也存下来
-      const fields = { [marksField()]: marksFromWords(next) };
+      const fields = { ...readingPatch, [marksField()]: marksFromWords(next) };
       const wf = wordsField();
       const stored = Array.isArray(line[wf]) ? JSON.stringify(stripWmWords(line[wf])) : '';
       const nextStr = JSON.stringify(stripWmWords(next));
       if (nextStr !== stored) fields[wf] = stripWmWords(next);
       await saveLine(line, fields, { kind, note });
     } else {
-      await saveLine(line, { words: next, wordsEdited: true }, { kind, note });
+      await saveLine(line, { ...readingPatch, words: next, wordsEdited: true }, { kind, note });
     }
   } catch (e) {
     toast('保存失败：' + e.message, { error: true });
     return;
+  }
+}
+
+/** 读音行标记操作（日语罗马音 / 韩语罗马字上的划掉 / 连音）：独立字段持久化，不动词表。 */
+async function applyReadingMarks(marks, note) {
+  const line = lineById(sel.lineId);
+  const field = readingMarksField();
+  if (!line || !field) return;
+  const clean = normalizeReadingMarks(marks);
+  const value = Object.keys(clean).length ? clean : null;
+  if (JSON.stringify(value) === JSON.stringify(line[field] ?? null)) return;
+  try {
+    await saveLine(line, { [field]: value }, { kind: 'mark', note });
+  } catch (e) {
+    toast('保存失败：' + e.message, { error: true });
   }
 }
 
@@ -265,12 +304,25 @@ function initToolbar() {
   };
   $('#wt-box').addEventListener('click', toggle('box', '边框'));
   $('#wt-link').addEventListener('click', toggle('link', () => (isWordMarks() ? '连音' : '连读')));
+  const roLinkBtn = $('#wt-ro-link');
+  if (roLinkBtn) roLinkBtn.addEventListener('click', async () => {
+    const line = lineById(sel.lineId);
+    if (!line) return;
+    const words = getWords(line) || [];
+    const idxs = [];
+    for (let i = sel.a; i <= sel.b; i++) if (words[i] && !words[i].p) idxs.push(i);
+    if (!idxs.length) return;
+    const cur = !!getReadingMarks(line)[sel.a]?.link;
+    await applyReadingMarks(setReadingLinkOn(getReadingMarks(line), idxs, !cur), (cur ? '取消' : '') + '读音行连音');
+    paintSelection();
+  });
   $('#wt-brk').addEventListener('click', toggle('brk', '停顿'));
   $('#wt-clear').addEventListener('click', async () => {
+    const { a, b } = sel;
     await applyToSelection(words => {
-      for (let i = sel.a; i <= sel.b; i++) if (words[i]) delete words[i].m;
+      for (let i = a; i <= b; i++) if (words[i]) delete words[i].m;
       return words;
-    }, 'mark', '清除标记');
+    }, 'mark', '清除标记', (marks) => clearReadingRange(marks, a, b));
     paintSelection();
   });
   $('#wt-note').addEventListener('click', () => {
@@ -297,22 +349,37 @@ function initToolbar() {
     if (!row.hidden) { row.hidden = true; return; }
     $('#wt-note-row').hidden = true;
     chips.replaceChildren();
-    const slash = Array.isArray(w.m?.slash) ? w.m.slash : [];
-    [...w.t].forEach((ch, off) => {
+    // 英语：字母来自原文，标记存词对象 m.slash；日语 / 韩语：字母来自读音行，标记存 roMarks / koRoMarks
+    const en = isEnglish();
+    const rm0 = getReadingMarks(lineById(sel.lineId));
+    const slash = en
+      ? (Array.isArray(w.m?.slash) ? w.m.slash : [])
+      : (Array.isArray(rm0[sel.a]?.slash) ? rm0[sel.a].slash : []);
+    const src = en ? w.t : readingWordText(w);
+    if (!src) { row.hidden = true; return; }
+    [...src].forEach((ch, off) => {
       const chip = h('button', { type: 'button', class: 'slash-chip' + (slash.includes(off) ? ' on' : ''), text: ch, dataset: { off: String(off) } });
       chip.addEventListener('click', async () => {
-        await applyToSelection(words => {
-          const target = words[sel.a];
-          if (!target || target.p) return words;
-          const mm = { ...(target.m || {}) };
-          const arr = Array.isArray(mm.slash) ? [...mm.slash] : [];
-          const idx = arr.indexOf(off);
-          if (idx >= 0) arr.splice(idx, 1); else arr.push(off);
-          if (arr.length) mm.slash = arr.sort((x, y) => x - y); else delete mm.slash;
-          if (Object.keys(mm).length) target.m = mm; else delete target.m;
-          return words;
-        }, 'mark', '划掉字母');
-        const cur = selWord()?.m?.slash || [];
+        if (en) {
+          await applyToSelection(words => {
+            const target = words[sel.a];
+            if (!target || target.p) return words;
+            const mm = { ...(target.m || {}) };
+            const arr = Array.isArray(mm.slash) ? [...mm.slash] : [];
+            const idx = arr.indexOf(off);
+            if (idx >= 0) arr.splice(idx, 1); else arr.push(off);
+            if (arr.length) mm.slash = arr.sort((x, y) => x - y); else delete mm.slash;
+            if (Object.keys(mm).length) target.m = mm; else delete target.m;
+            return words;
+          }, 'mark', '划掉字母');
+        } else {
+          const ln = lineById(sel.lineId);
+          if (ln) await applyReadingMarks(toggleReadingSlash(getReadingMarks(ln), sel.a, off), '划掉读音字母');
+        }
+        const rm = getReadingMarks(lineById(sel.lineId));
+        const cur = en
+          ? (selWord()?.m?.slash || [])
+          : (rm[sel.a]?.slash || []);
         chips.querySelectorAll('.slash-chip').forEach(c => c.classList.toggle('on', cur.includes(Number(c.dataset.off))));
         slashBtn.classList.toggle('active', cur.length > 0);
         repaintSelected();
@@ -339,17 +406,22 @@ function initToolbar() {
   bus.on('lang:changed', () => { clearSelection(); syncLangToolbar(); });
 }
 
-// 工具条随语言切换：英语显示「划掉」、英韩连读改称「连音」、隐藏日语专属控件
+// 工具条随语言切换：「划掉」三种语言可用（日语 / 韩语作用于读音行）、
+// 读音行连音（罗马音 / 罗马字词界 ⌒）仅日语 / 韩语、英韩连读改称「连音」、隐藏日语专属控件
 function syncLangToolbar() {
   const en = isEnglish();
   const wm = isWordMarks();
   const slash = $('#wt-slash');
-  if (slash) slash.hidden = !en;
+  if (slash) {
+    slash.hidden = false;
+    slash.title = en ? '划掉不发音的字母（点选字母）' : '划掉读音行（罗马音 / 罗马字）中的字母（点选字母）';
+  }
+  const roLink = $('#wt-ro-link');
+  if (roLink) roLink.hidden = en;
   $('#wt-link').textContent = wm ? '连音' : '连读';
   $('#wt-link').title = wm ? '与下一个词连音（上方红色 ⌒）' : '与下一个词连读（罗马音用 ‿ 连接）';
   $('#wt-edit').textContent = wm ? '✎ 编辑…' : '✎ 读音…';
   $('#wt-info').lang = en ? 'en' : (isKorean() ? 'ko' : 'ja');
-  if (!en) { const row = $('#wt-slash-row'); if (row) row.hidden = true; }
 }
 
 export function setEditing(on) {
@@ -361,8 +433,8 @@ export function setEditing(on) {
   else toast(isEnglish()
     ? '编辑模式：点击单词选中，可划掉字母 / 连音 / 备注；点「✎」编辑整行'
     : isKorean()
-      ? '编辑模式：点击单词选中，可连音 / 备注；点「✎」编辑整行'
-      : '编辑模式：点击单词选中，Shift+点击多选；点「✎」编辑整行', { ms: 2600 });
+      ? '编辑模式：点击单词选中，可划掉罗马字字母 / 连音 / 备注；点「✎」编辑整行'
+      : '编辑模式：点击单词选中，可划掉罗马音字母 / 读音行连音 / 备注；Shift+点击多选；点「✎」编辑整行', { ms: 2600 });
 }
 
 // =============================================================== 行编辑器
@@ -678,15 +750,22 @@ async function saveEditor() {
       }
     }
     if (text !== line.text) {
-      // 改原文：词序号会错位，清空标记 / 词表 / 整行注音，保存时按新原文自动分词
+      // 改原文：词序号会错位，清空标记 / 词表 / 整行注音 / 读音行标记，保存时按新原文自动分词
       fields.text = text;
       fields[mf] = null;
       fields[wf] = null;
       fields[rf] = null;
+      const rmf = readingMarksField();
+      if (rmf && line[rmf]) fields[rmf] = null;
     } else {
       const nextWords = stripWmWords(ed.draft.words);
       const storedWords = Array.isArray(line[wf]) ? JSON.stringify(stripWmWords(line[wf])) : '';
-      if (nextWords && JSON.stringify(nextWords) !== storedWords) fields[wf] = nextWords;
+      if (nextWords && JSON.stringify(nextWords) !== storedWords) {
+        fields[wf] = nextWords;
+        // 词表结构变化 → 读音行标记按词序号失效
+        const rmf = readingMarksField();
+        if (rmf && line[rmf]) fields[rmf] = null;
+      }
       const marks = marksFromWords(ed.draft.words);
       if (JSON.stringify(marks) !== JSON.stringify(line[mf] || {})) fields[mf] = Object.keys(marks).length ? marks : null;
       let override = ed.draft.romajiManual ? $('#le-romaji').value.trim() : null;
@@ -718,13 +797,16 @@ async function saveEditor() {
       fields.wordTiming = line.wordTiming.map(w => ({ ...w, starttime: w.starttime + ms, endtime: w.endtime + ms }));
     }
   }
-  if (text !== line.text) fields.text = text;
+  if (text !== line.text) { fields.text = text; if (line.roMarks) fields.roMarks = null; }
   const zh = $('#le-zh').value.trim();
   if (zh !== (line.zh || '')) fields.zh = zh;
   const words = ed.draft.words;
   if (JSON.stringify(words) !== JSON.stringify(line.words || null)) {
     fields.words = words;
     fields.wordsEdited = true;
+    // 词面结构（拆分 / 合并）变化 → 罗马音行标记按词序号失效
+    const tSeq = (arr) => (arr || []).map(w => w?.t ?? '').join('\u0001');
+    if (tSeq(words) !== tSeq(line.words) && line.roMarks) fields.roMarks = null;
   }
   let romaji = ed.draft.romajiManual ? $('#le-romaji').value.trim() : null;
   if (romaji && romaji.replace(/\s+/g, ' ') === autoRomaji()) romaji = null;

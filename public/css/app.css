@@ -278,6 +278,8 @@ body.hide-furigana .jp rt { display: none; }
 .ro { font-size: calc(14px * var(--font-scale) * var(--fs-ro-cur, 1)); color: var(--text-2); line-height: 1.9; letter-spacing: .01em; }
 .ro.empty { display: none; }
 body.hide-romaji:not(.lang-en):not(.lang-ko) .ro, body.hide-romaji:not(.lang-en):not(.lang-ko) .w-ro { display: none; }
+body.lang-en.hide-en-ipa .ro, body.lang-en.hide-en-ipa .w-ro { display: none; }
+body.lang-ko.hide-ko-ro .ro, body.lang-ko.hide-ko-ro .w-ro { display: none; }
 .zh { font-size: calc(13.5px * var(--font-scale) * var(--fs-zh-cur, 1)); color: var(--muted); margin-top: 2px; }
 .zh:empty, body.hide-zh .zh { display: none; }
 .line.analyzing .jp .pending { color: var(--text-2); }
@@ -314,6 +316,8 @@ body[data-word-style="underline"] .ro .rw.c2 { box-shadow: inset 0 -1.5px 0 var(
 body[data-word-style="underline"] .ro .rw.c3 { box-shadow: inset 0 -1.5px 0 var(--u3); }
 body[data-word-style="box"] .ro .rw { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--word-border) 70%, transparent); }
 .ro .rw { border-radius: 4px; padding: 0 .2em; }
+/* 读音行连音弧锚点：仅带弧的词成为内联块（弧为绝对定位覆盖层，不占文本流宽度，词距不受影响） */
+.ro .rw:has(> .liaison-arc) { position: relative; display: inline-block; }
 /* 仅长句启用 */
 body.ws-long-only .line:not(.long) .jp .w, body.ws-long-only .line:not(.long) .ro .rw { box-shadow: none !important; background: none !important; }
 
@@ -356,6 +360,8 @@ body.lang-en .jp .en-word, body.lang-ko .jp .en-word { position: relative; displ
   white-space: nowrap; user-select: none; pointer-events: none;
 }
 body.layout-inline .liaison-arc { top: -.3em; }
+/* 读音行（罗马音 / 罗马字）行高较大，弧抬到词上方 */
+.ro .liaison-arc { top: -.38em; }
 body.lang-en .jp .en-word.mk-link, body.lang-ko .jp .en-word.mk-link {
   text-decoration: underline; text-decoration-color: #8b5cf6; text-decoration-thickness: 2px; text-underline-offset: 4px;
 }
@@ -370,6 +376,8 @@ body.layout-inline .en-note { position: static; transform: none; display: block;
 .en-brk { color: var(--danger); font-weight: 700; margin: 0 .18em; user-select: none; pointer-events: none; }
 /* 整行音标（占用罗马音槽位） */
 .ipa-line { font-family: var(--font); font-style: italic; font-size: .95em; color: var(--text-2); letter-spacing: .01em; }
+/* 韩语带读音行标记时按词渲染：弧的绝对定位锚点（无标记时输出与整行文本一致） */
+.ro .ipa-w { position: relative; display: inline-block; }
 /* 划掉字母选择片 */
 .slash-chips { display: inline-flex; gap: 3px; flex-wrap: wrap; }
 .slash-chip {
@@ -388,6 +396,7 @@ body.layout-inline .en-note { position: static; transform: none; display: block;
 body.layout-inline .jp { line-height: 1.5; }
 body.layout-inline .jp .w {
   display: inline-flex; flex-direction: column; align-items: center; vertical-align: top; margin: 0 .08em .35em; padding: .05em .16em;
+  position: relative; /* 逐词对照布局：连音弧的绝对定位锚点（对布局无影响） */
 }
 body.layout-inline .jp .w-p { padding: .05em 0; }
 body.layout-inline .w-ro { font-family: var(--font); font-size: calc(.46em * var(--fs-ro-cur, 1)); color: var(--text-2); letter-spacing: 0; line-height: 1.4; white-space: nowrap; }
@@ -401,9 +410,9 @@ body.layout-inline .jp ruby { ruby-position: over; }
 /* 编辑模式 */
 body.editing .line { cursor: default; }
 body.editing .lyrics .line-body { user-select: none; -webkit-user-select: none; }
-body.editing .jp .w, body.editing .ro .rw { cursor: pointer; }
+body.editing .jp .w, body.editing .ro .rw, body.editing .ro .ipa-w { cursor: pointer; }
 body.editing .jp .w:hover { box-shadow: inset 0 0 0 1.5px var(--accent) !important; }
-.w.selected, .rw.selected { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 2px var(--accent) !important; }
+.w.selected, .rw.selected, .ro .ipa-w.selected { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 2px var(--accent) !important; }
 body.editing .lyrics { padding-top: 6px; }
 body.editing .topbar { box-shadow: inset 0 -2px 0 var(--accent); }
 

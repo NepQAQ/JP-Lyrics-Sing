@@ -115,6 +115,8 @@
     <div class="chips">
       <label class="chk" data-lang="ja"><input type="checkbox" data-set="showFurigana" /> 假名注音</label>
       <label class="chk" data-lang="ja"><input type="checkbox" data-set="showRomaji" /> 罗马音</label>
+      <label class="chk" data-lang="en"><input type="checkbox" data-set="showEnIpa" /> 音标</label>
+      <label class="chk" data-lang="ko"><input type="checkbox" data-set="showKoRo" /> 罗马字</label>
       <label class="chk"><input type="checkbox" data-set="showZh" /> 中文</label>
     </div>
     <div class="seg small" data-lang="ja">
@@ -342,8 +344,9 @@
     <button id="wt-clear" class="btn small ghost" type="button" title="清除标记">清除</button>
   </div>
   <div class="wt-row">
-    <button id="wt-slash" class="btn small" type="button" data-lang="en" hidden title="划掉不发音的字母（点选字母）">划掉</button>
+    <button id="wt-slash" class="btn small" type="button" hidden title="划掉不发音的字母（点选字母）">划掉</button>
     <button id="wt-link" class="btn small" type="button" title="与下一个词连读（罗马音用 ‿ 连接）">连读</button>
+    <button id="wt-ro-link" class="btn small" type="button" hidden title="读音行（罗马音 / 罗马字）词界上方的连音弧，不占词距">⌒ 连音</button>
     <button id="wt-brk" class="btn small" type="button" title="在这个词后停顿 / 换气">停顿</button>
     <button id="wt-note" class="btn small" type="button" title="给词添加备注">备注</button>
     <span class="wt-tones" data-lang="ja" title="声调标记（给中文母语者的发音提示）">

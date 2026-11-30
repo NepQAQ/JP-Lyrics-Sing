@@ -4,6 +4,7 @@ import { state } from './state.js';
 import { rubyHTML } from './kana.js';
 import { lineRomaji } from './analyzer.js';
 import { getWords, isEnglish, isKorean, isWordMarks, readingLineField } from './english.js';
+import { getReadingMarks, readingLettersHTML, ARC_HTML } from './romarks.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
 import { romanizeWord } from './korean.js';
 
@@ -30,13 +31,16 @@ function wordClasses(w, colorIdx) {
   return cls.join(' ');
 }
 
-function romajiWordHTML(w, i, colorIdx) {
+function romajiWordHTML(w, i, colorIdx, rm) {
   const m = w.m || {};
   const tone = m.tone ? `<sup class="tone">${TONE_GLYPH[m.tone] || ''}</sup>` : '';
   const cls = ['rw', `c${colorIdx % 4}`];
   if (m.hl) cls.push(`hl-${m.hl}`);
   if (m.box) cls.push('mk-box');
-  return `<span class="${cls.join(' ')}" data-wi="${i}">${escapeHTML(w.r || '')}${tone}</span>`;
+  const slash = Array.isArray(rm?.slash) ? rm.slash : null;
+  const letters = slash ? readingLettersHTML(w.r || '', slash) : escapeHTML(w.r || '');
+  const arc = rm?.link ? ARC_HTML : '';
+  return `<span class="${cls.join(' ')}" data-wi="${i}">${letters}${tone}${arc}</span>`;
 }
 
 /** 英语 / 韩语 .jp 区域：英语逐字母 span（可划掉）+ 连音弧（上方）+ 备注（下方）；韩语按音节块渲染。 */
@@ -47,6 +51,8 @@ function englishJpHTML(line, { inline = false } = {}) {
   }
   const ko = isKorean();
   const dict = ko ? null : getCMUDict();
+  // 韩语逐词对照：罗马字行标记（划掉字母 / 连音弧，绝对定位）
+  const koRoMarks = inline && ko ? getReadingMarks(line) : null;
   let color = 0;
   return words.map((w, i) => {
     if (w.p) return `<span class="w w-p" data-wi="${i}">${escapeHTML(w.t)}</span>`;
@@ -61,14 +67,18 @@ function englishJpHTML(line, { inline = false } = {}) {
     if (m.link) cls.push('mk-link');
     if (m.brk) cls.push('mk-brk');
     const note = m.note ? `<span class="en-note">${escapeHTML(m.note)}</span>` : '';
-    const arc = m.link ? '<span class="liaison-arc" aria-hidden="true">⌒</span>' : '';
+    const arc = m.link ? ARC_HTML : '';
     const brk = m.brk ? '<span class="en-brk">/</span>' : '';
     if (!inline) {
       return `<span class="${cls.join(' ')}" data-wi="${i}">${letters}${note}${arc}</span>${brk}`;
     }
     const wipa = w.r || (ko ? romanizeWord(w.t) : (dict ? (lookupIPA(w.t, dict) || '') : ''));
+    const rm = koRoMarks?.[i];
+    const roSlash = Array.isArray(rm?.slash) ? rm.slash : null;
+    const roHTML = roSlash ? readingLettersHTML(wipa, roSlash) : escapeHTML(wipa);
+    const roArc = (m.link || rm?.link) ? ARC_HTML : '';
     return `<span class="${cls.join(' ')}" data-wi="${i}">`
-      + `<span class="w-jp">${letters}${note}</span><span class="w-ro">${escapeHTML(wipa)}</span>${arc}</span>${brk}`;
+      + `<span class="w-jp">${letters}${note}</span><span class="w-ro">${roHTML}</span>${roArc}</span>${brk}`;
   }).join('');
 }
 
@@ -89,11 +99,33 @@ function wmReadingLine(line) {
   return { text: parts.join(' '), manual: false };
 }
 
-/** 英语 .ro 区域：整行 IPA 音标（词典未就绪时留空，加载后重渲染）；韩语：整行罗马字（纯算法）。 */
+/** 英语 .ro 区域：整行 IPA 音标（词典未就绪时留空，加载后重渲染）；韩语：整行罗马字（纯算法）。
+ *  韩语有读音行标记（划掉 / 连音）时按词渲染，标记为绝对定位覆盖层，不影响词距。 */
 function englishIpaHTML(line) {
   const { text, manual } = wmReadingLine(line);
   if (!text) return '';
-  return `<span class="${manual ? 'ro-override' : 'ipa-line'}">${escapeHTML(text)}</span>`;
+  if (manual) return `<span class="ro-override">${escapeHTML(text)}</span>`;
+  if (isKorean()) {
+    const marks = getReadingMarks(line);
+    if (Object.keys(marks).length) {
+      const words = getWords(line);
+      if (Array.isArray(words)) {
+        const parts = [];
+        words.forEach((w, i) => {
+          if (!w || w.p || !w.t) return;
+          const r = (typeof w.r === 'string' && w.r.trim()) || romanizeWord(w.t);
+          if (!r) return;
+          const rm = marks[i];
+          const slash = Array.isArray(rm?.slash) ? rm.slash : null;
+          const letters = slash ? readingLettersHTML(r, slash) : escapeHTML(r);
+          const arc = rm?.link ? ARC_HTML : '';
+          parts.push(`<span class="ipa-w" data-wi="${i}">${letters}${arc}</span>`);
+        });
+        return `<span class="ipa-line">${parts.join(' ')}</span>`;
+      }
+    }
+  }
+  return `<span class="ipa-line">${escapeHTML(text)}</span>`;
 }
 
 /** .jp 区域 HTML */
@@ -104,6 +136,8 @@ export function jpHTML(line, { inline = false } = {}) {
     return `<span class="w pending">${escapeHTML(line.text)}</span>`;
   }
   let color = 0;
+  // 逐词对照模式下读音行标记渲染进 .w-ro（罗马音字母划掉）与 .w 内（连音弧）
+  const roMarks = inline ? getReadingMarks(line) : null;
   return line.words.map((w, i) => {
     const ci = w.p ? 0 : color++;
     const note = w.m?.note ? ` data-note="${escapeHTML(w.m.note)}"` : '';
@@ -113,9 +147,14 @@ export function jpHTML(line, { inline = false } = {}) {
       return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}>${ruby}</span>`;
     }
     const tone = w.m?.tone ? `<sup class="tone">${TONE_GLYPH[w.m.tone]}</sup>` : '';
-    const ro = w.p ? '&nbsp;' : `${escapeHTML(w.r || '')}${tone}`;
+    const rm = roMarks?.[i];
+    const slash = Array.isArray(rm?.slash) ? rm.slash : null;
+    const ro = w.p ? '&nbsp;' : (slash
+      ? `${readingLettersHTML(w.r || '', slash)}${tone}`
+      : `${escapeHTML(w.r || '')}${tone}`);
+    const arc = rm?.link ? ARC_HTML : '';
     return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}>`
-      + `<span class="w-jp">${ruby}</span><span class="w-ro">${ro}</span></span>`;
+      + `<span class="w-jp">${ruby}</span><span class="w-ro">${ro}</span>${arc}</span>`;
   }).join('');
 }
 
@@ -124,13 +163,14 @@ export function romajiHTML(line) {
   if (isWordMarks()) return englishIpaHTML(line);
   if (line.romaji) return `<span class="ro-override">${escapeHTML(line.romaji)}</span>`;
   if (!Array.isArray(line.words)) return '';
+  const marks = getReadingMarks(line);
   let color = 0;
   const parts = [];
   line.words.forEach((w, i) => {
     if (w.p) return;
     const ci = color++;
     if (!w.r) return;
-    parts.push(romajiWordHTML(w, i, ci));
+    parts.push(romajiWordHTML(w, i, ci, marks[i]));
     parts.push(w.m?.brk ? ' <span class="ro-brk">/</span> ' : (w.m?.link ? '<span class="ro-link">‿</span>' : ' '));
   });
   return parts.join('').trim();
@@ -150,7 +190,7 @@ export function renderLineContent(line) {
   ro.classList.toggle('empty', !ro.textContent.trim());
   el.querySelector('.zh').textContent = line.zh || '';
   el.classList.toggle('long', [...(line.text || '')].length >= (state.settings.longLineChars || 14));
-  el.classList.toggle('edited', !!(line.wordsEdited || line.romaji || line.enWords || line.enIpa || line.koWords || line.koRomaji));
+  el.classList.toggle('edited', !!(line.wordsEdited || line.romaji || line.enWords || line.enIpa || line.koWords || line.koRomaji || line.roMarks || line.koRoMarks));
   el.classList.toggle('analyzing', !Array.isArray(getWords(line)));
 }
 
@@ -234,6 +274,8 @@ export function applyDisplayClasses() {
   b.classList.toggle('lang-ko', s.songLang === 'ko');
   b.classList.toggle('hide-furigana', !s.showFurigana);
   b.classList.toggle('hide-romaji', !s.showRomaji);
+  b.classList.toggle('hide-en-ipa', !s.showEnIpa);
+  b.classList.toggle('hide-ko-ro', !s.showKoRo);
   b.classList.toggle('hide-zh', !s.showZh);
   b.classList.toggle('mode-read', s.viewMode === 'read');
   b.classList.toggle('mode-sing', s.viewMode !== 'read');

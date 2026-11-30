@@ -269,7 +269,7 @@ function updateKaraoke(line, t) {
   applySung(kj, (!en && weighted) ? weightedChars(line, p, kj.chars.length) : p * kj.chars.length);
   const ro = line._el.querySelector('.ro');
   if (ro && ro.textContent.trim()) {
-    const kr = buildKaraoke(ro, '.ro-brk, .ro-link');
+    const kr = buildKaraoke(ro, '.ro-brk, .ro-link, .liaison-arc');
     applySung(kr, p * kr.chars.length);
   }
 }

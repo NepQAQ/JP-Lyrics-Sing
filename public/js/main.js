@@ -228,7 +228,7 @@ function initLyricsInteractions() {
       return;
     }
     if (state.editing) {
-      const w = e.target.closest('.jp .w, .ro .rw');
+      const w = e.target.closest('.jp .w, .ro .rw, .ro .ipa-w');
       if (w) bus.emit('word:click', { ev: e, el: lineEl.querySelector(`.jp [data-wi="${w.dataset.wi}"]`) || w });
       return;
     }

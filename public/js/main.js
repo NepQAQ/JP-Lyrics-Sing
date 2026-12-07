@@ -113,6 +113,7 @@ function initPlayerBar() {
   const source = document.querySelector('.player .seg.source');
   const offset = document.querySelector('.player .offset');
   const ellipsis = $('#btn-player-ellipsis');
+  const extra = document.querySelector('.player-extra');
   const apply = (collapsed) => root.classList.toggle('player-collapsed', collapsed);
   $('#btn-player-collapse').addEventListener('click', () => {
     localStorage.setItem('jls-player-collapsed', '1');
@@ -123,13 +124,16 @@ function initPlayerBar() {
     apply(false);
   });
 
-  // 移动端播放行三态：fit=单行（速度/音频在左、偏移在右，播放组严格居中）；
-  // compact=放不下时收起侧组只留省略号；expanded=点省略号展开为多行。桌面完全不受影响。
+  // 竖屏默认收起辅助控制；横屏仍按可用宽度选择单行或收起布局。
   const mq = window.matchMedia('(max-width: 720px)');
+  const portrait = window.matchMedia('(max-width: 720px) and (orientation: portrait)');
+  let portraitExpanded = false;
   let pmLeft = null;
   let pmRight = null;
   const setLayout = (mode) => {
     if (!player) return;
+    if (portrait.matches) side.prepend(extra);
+    else main.append(extra);
     if (mode === 'fit') {
       if (!pmLeft) {
         pmLeft = document.createElement('div');
@@ -146,15 +150,22 @@ function initPlayerBar() {
       side.append(rate, source, offset);
     }
     player.dataset.mode = mode;
+    side.inert = mode !== 'expanded';
+    ellipsis.setAttribute('aria-expanded', String(mode === 'expanded'));
+    ellipsis.title = mode === 'expanded' ? '收起播放控制' : '展开播放控制';
+    ellipsis.setAttribute('aria-label', ellipsis.title);
   };
   const setDesktop = () => {
     if (!player) return;
     delete player.dataset.mode;
     if (pmLeft) { pmLeft.remove(); pmRight.remove(); }
+    main.append(extra);
     side.append(rate, source, offset);
+    side.inert = false;
   };
   const updateMode = () => {
     if (!mq.matches) return setDesktop();
+    if (portrait.matches) return setLayout(portraitExpanded ? 'expanded' : 'compact');
     if (localStorage.getItem('jls-player-expanded') === '1') return setLayout('expanded');
     setLayout('fit');
     const over = (pmLeft && pmLeft.scrollWidth > pmLeft.clientWidth + 1)
@@ -163,14 +174,12 @@ function initPlayerBar() {
   };
   ellipsis.addEventListener('click', () => {
     if (player.dataset.mode === 'expanded') {
-      localStorage.removeItem('jls-player-expanded');
-      ellipsis.title = '展开播放控制';
-      ellipsis.setAttribute('aria-label', '展开播放控制');
+      if (portrait.matches) portraitExpanded = false;
+      else localStorage.removeItem('jls-player-expanded');
       setLayout('compact');
     } else {
-      localStorage.setItem('jls-player-expanded', '1');
-      ellipsis.title = '收起播放控制';
-      ellipsis.setAttribute('aria-label', '收起播放控制');
+      if (portrait.matches) portraitExpanded = true;
+      else localStorage.setItem('jls-player-expanded', '1');
       setLayout('expanded');
     }
   });
@@ -193,6 +202,7 @@ function initPlayerBar() {
   };
   if (player && 'ResizeObserver' in window) new ResizeObserver(onPlayerResize).observe(player);
   if (mq.addEventListener) mq.addEventListener('change', () => { lastW = 0; updateMode(); syncHeight(); });
+  if (portrait.addEventListener) portrait.addEventListener('change', () => { portraitExpanded = false; updateMode(); syncHeight(); });
   updateMode();
   syncHeight();
 }

@@ -471,6 +471,8 @@ body[data-app="study"] .study { display: block; }
 :root.player-collapsed .word-toolbar { bottom: calc(var(--player-safe) + 10px); }
 :root.player-collapsed .toast { bottom: calc(var(--player-safe) + 16px); }
 .player-main { display: flex; align-items: center; gap: 4px; }
+.player-extra { display: contents; }
+.player-portrait-control { display: none; }
 @media (min-width: 721px) {
   .player { padding-top: 5px; padding-bottom: 5px; grid-template-rows: 1fr; }
   .player .status {
@@ -713,6 +715,12 @@ body.editing .spacer.bottom { height: 60vh; }
   .wrow, .wrow.wm { grid-template-columns: 1fr 1fr; }
   .wrow .wt { grid-column: 1 / -1; }
   .dict-form, .dict-row { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 720px) and (orientation: portrait) {
+  .player-main #btn-prev, .player-main #btn-next { display: none; }
+  .player-main .player-portrait-control { display: inline-grid; flex: 0 0 auto; }
+  .player-side .player-extra { display: flex; align-items: center; gap: 4px; }
 }
 
 /* ============================== ??? / ?? ============================== */

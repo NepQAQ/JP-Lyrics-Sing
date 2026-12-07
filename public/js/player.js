@@ -647,6 +647,16 @@ export function initPlayer() {
   $('#btn-play').addEventListener('click', togglePlay);
   $('#btn-prev').addEventListener('click', () => stepLine(-1));
   $('#btn-next').addEventListener('click', () => stepLine(1));
+  const nudgeTime = (delta) => {
+    if (!state.song || (player.mode === 'audio' && !player.hasAudio)) return;
+    clearSegment();
+    const duration = player.mode === 'timer' ? player.timerDuration
+      : (Number.isFinite(a.duration) ? Math.max(0, a.duration - offset()) : null);
+    const target = lyricTime() + delta;
+    seekLyric(duration == null ? target : Math.min(duration, target));
+  };
+  $('#btn-back-tenth').addEventListener('click', () => nudgeTime(-0.1));
+  $('#btn-forward-tenth').addEventListener('click', () => nudgeTime(0.1));
   $('#btn-loop').addEventListener('click', toggleLoopCurrent);
   $('#btn-back5').addEventListener('click', () => seekLyric(lyricTime() - 3));
 

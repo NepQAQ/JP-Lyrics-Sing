@@ -3,7 +3,7 @@ import { $, toast, bus, setStatus, sleep, normText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderSong, renderLineContent, rerenderAllLines, applyDisplayClasses } from './render.js';
-import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, parseRubyHTML, normRubyText, alignRubyToText } from './analyzer.js';
+import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, parseRubyHTML, normRubyText, alignRubyToText, alignRubyByContext } from './analyzer.js';
 import { ROMA_VER } from './source-roma.js';
 import { loadSongAudio, lyricTime, seekLyric, syncHighlight } from './player.js';
 import { isCoarseTiming } from './timing.js';
@@ -244,17 +244,21 @@ export async function applyMarumaru(item, { quiet = false } = {}) {
   }
   const patches = [];
   let matched = 0;
+  const contextSources = sourceLines.flatMap((line, i) => i + 1 < sourceLines.length
+    ? [line.segs, [...line.segs, ...sourceLines[i + 1].segs]] : [line.segs]);
   for (const ln of song.lines) {
     const exact = byText.get(normRubyText(ln.text));
     const candidates = exact ? [exact] : sourceLines;
     const hits = candidates.map(line => ({ line, aligned: alignRubyToText(ln.text, line.segs) }))
       .filter(hit => hit.aligned);
-    if (!hits.length || hits.some(hit => hit.aligned.html !== hits[0].aligned.html)) continue;
-    const { line: hit, aligned } = hits[0];
+    const consistent = hits.length && hits.every(hit => hit.aligned.html === hits[0].aligned.html);
+    const hit = consistent ? hits[0].line : null;
+    const aligned = consistent ? hits[0].aligned : alignRubyByContext(ln.text, contextSources);
+    if (!aligned) continue;
     matched++;
     const p = { id: ln.id };
     if (!ln.wordsEdited && aligned.hasRuby && aligned.html !== ln.ruby) { p.ruby = aligned.html; p.words = null; }
-    if (aligned.exact && !ln.zh && hit.zh) p.zh = hit.zh;
+    if (aligned.exact && !ln.zh && hit?.zh) p.zh = hit.zh;
     if (Object.keys(p).length > 1) patches.push(p);
   }
   if (patches.length) {

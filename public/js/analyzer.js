@@ -264,15 +264,8 @@ export function normRubyText(text) {
   return normText(text).replace(/、/g, '');
 }
 
-export function alignRubyToText(text, segs) {
-  const target = String(text || '');
+function rubyTargetPositions(target) {
   const key = normRubyText(target);
-  const sourceKey = normRubyText(segs.map(s => s.b).join(''));
-  if (!key || !sourceKey) return null;
-  const start = sourceKey.indexOf(key);
-  if (start < 0 || (start > 0 || key.length !== sourceKey.length) &&
-      (key.length < 4 || sourceKey.indexOf(key, start + 1) !== -1)) return null;
-
   const positions = [];
   let offset = 0;
   for (const char of target) {
@@ -282,6 +275,19 @@ export function alignRubyToText(text, segs) {
     offset += char.length;
   }
   if (positions.length !== key.length) return null;
+  return { key, positions };
+}
+
+export function alignRubyToText(text, segs) {
+  const target = String(text || '');
+  const targetInfo = rubyTargetPositions(target);
+  if (!targetInfo) return null;
+  const { key, positions } = targetInfo;
+  const sourceKey = normRubyText(segs.map(s => s.b).join(''));
+  if (!key || !sourceKey) return null;
+  const start = sourceKey.indexOf(key);
+  if (start < 0 || (start > 0 || key.length !== sourceKey.length) &&
+      (key.length < 4 || sourceKey.indexOf(key, start + 1) !== -1)) return null;
 
   let sourcePos = 0;
   let targetPos = 0;
@@ -303,6 +309,59 @@ export function alignRubyToText(text, segs) {
   }
   html += escapeHTML(target.slice(targetPos));
   return { html, hasRuby, exact: key.length === sourceKey.length };
+}
+
+/** 按注音词及其相邻原文匹配；相同上下文存在不同读法时不覆盖。 */
+export function alignRubyByContext(text, sources) {
+  const target = String(text || '');
+  const targetInfo = rubyTargetPositions(target);
+  if (!targetInfo?.key) return null;
+  const { key, positions } = targetInfo;
+  const candidates = new Map();
+  for (const segs of sources) {
+    const sourceKey = normRubyText(segs.map(s => s.b).join(''));
+    let sourcePos = 0;
+    for (const seg of segs) {
+      const base = normRubyText(seg.b);
+      const start = sourcePos;
+      sourcePos += base.length;
+      if (!seg.rt || !base) continue;
+      for (let at = key.indexOf(base); at !== -1; at = key.indexOf(base, at + 1)) {
+        const from = positions[at].start;
+        const to = positions[at + base.length - 1].end;
+        if (target.slice(from, to) !== seg.b) continue;
+        let left = 0;
+        while (at > left && start > left && key[at - left - 1] === sourceKey[start - left - 1]) left++;
+        let right = 0;
+        while (at + base.length + right < key.length && sourcePos + right < sourceKey.length &&
+               key[at + base.length + right] === sourceKey[sourcePos + right]) right++;
+        const score = base.length + left + right;
+        if (score < 4 || left + right < 2) continue;
+        const id = `${from}:${to}`;
+        const prior = candidates.get(id);
+        const reading = toHiragana(seg.rt);
+        if (!prior || score > prior.score) candidates.set(id, { from, to, reading, score, ambiguous: false });
+        else if (score === prior.score && prior.reading !== reading) prior.ambiguous = true;
+      }
+    }
+  }
+  const chosen = [];
+  const ranked = [...candidates.values()].filter(c => !c.ambiguous)
+    .sort((a, b) => b.score - a.score || (b.to - b.from) - (a.to - a.from));
+  for (const candidate of ranked) {
+    if (!chosen.some(c => candidate.from < c.to && c.from < candidate.to)) chosen.push(candidate);
+  }
+  if (!chosen.length) return null;
+  chosen.sort((a, b) => a.from - b.from);
+  let html = '';
+  let pos = 0;
+  for (const c of chosen) {
+    html += escapeHTML(target.slice(pos, c.from));
+    html += `<ruby><rb>${escapeHTML(target.slice(c.from, c.to))}</rb><rt>${escapeHTML(c.reading)}</rt></ruby>`;
+    pos = c.to;
+  }
+  html += escapeHTML(target.slice(pos));
+  return { html, hasRuby: true, exact: false };
 }
 
 /** 用外部注音给一个词范围 [a,b) 推读音；注音块跨越词边界时返回 null */
@@ -349,7 +408,7 @@ export async function analyzeText(text, { ruby = null, roma = null } = {}) {
       pos += w.t.length;
       if (w.p || !hasKanji(w.t)) return w;
       const k = readingFromRuby(segs, a, pos);
-      if (k && k !== w.k) return { ...w, k, r: wordKanaToRomaji(w.t, k) };
+      if (k && !hasKanji(k) && k !== w.k) return { ...w, k, r: wordKanaToRomaji(w.t, k) };
       return w;
     });
   }

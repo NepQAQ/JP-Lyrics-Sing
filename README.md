@@ -239,3 +239,17 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 - **韩语罗马字**：按韩国国立国语院「国语罗马字表记法」（Revised Romanization of Korean）规则实现，纯算法无词典资产，见 `public/js/korean.js`。
 - **NCM 还原**：算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js)，AES 实现使用 [aes-js 3.1.2](https://github.com/ricmoo/aes-js/tree/v3.1.2)，均为 MIT；完整版权和许可文本见 `public/lib/NCM-LICENSES.txt`。
 - **歌词 / 翻译 / TTS 服务**：LRCLIB、PetitLyrics、marumaru-x.com、MyMemory、百度 / 有道 / VOICEVOX / Google TTS，见上文「第三方服务一览」。
+
+## Marumaru 搜索离线索引
+
+上游 marumaru-x.com 的站内搜索已改为 Google CSE，抓取接口不再返回结果。前端改为使用
+`public/data/marumaru-index.json`（16225 首全量目录）做本地模糊匹配，worker 抓取路径保留为兜底。
+
+索引需要定期重建（上游目录会更新）：
+
+```bash
+node scripts/build-marumaru-index.mjs
+```
+
+支持 `--pages=N`（只抓前 N 页）、`--out=path`、`--concurrency=N` 参数。注意：仓库刻意不提供
+package.json（Workers Builds 检测到 npm 项目会构建失败），重建索引直接跑上面的命令即可。

@@ -13,6 +13,11 @@
 //   --out            输出文件路径（默认 public/data/marumaru-index.json）
 //   --concurrency    并发抓取页数（默认 5）
 //
+// 注意：仓库刻意不提供 package.json / npm run index:marumaru ——
+// Cloudflare Workers Builds 检测到 package.json 后构建会失败（部署命令之外
+// 还会走 npm 项目流程），保持纯静态 + wrangler 的仓库形态才能正常部署。
+// 需要重建索引时直接运行上面的 node 命令即可。
+//
 // 抓取策略：普通 Chrome UA + Accept-Language: ja-JP（与 worker MARUMARU_HEADERS 一致），
 // 并发 5、页间小抖动延迟、失败退避重试 2 次、单请求 30s 超时。
 import { writeFileSync, mkdirSync } from 'node:fs';

@@ -1,8 +1,0 @@
-{
-  "name": "jp-lyrics-sing",
-  "private": true,
-  "description": "外语歌学习（网页版）：日语/英语/韩语歌词跟唱与注音，纯前端无构建步骤",
-  "scripts": {
-    "index:marumaru": "node scripts/build-marumaru-index.mjs"
-  }
-}

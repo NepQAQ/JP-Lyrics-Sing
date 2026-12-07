@@ -13,6 +13,7 @@ import { initEditor, setEditing, openLineEditor, openFulltext, openHistory, open
 import { initSong, openSong, updateSongHeader, translateMissing, analyzeSong, fetchWordTiming, clearWordTiming } from './song.js';
 import { initLibrary, refreshLibrary, openImport, openSongInfo, toggleSidebar } from './library.js';
 import { initSearch, openSearch, openMarumaru } from './search.js';
+import { initAiReview, openAiReview } from './ai.js';
 import { initStudy, syncStudyVoice } from './study.js';
 import { initVocab, openVocab } from './vocab.js';
 import { initExport, openExport } from './export.js';
@@ -287,6 +288,7 @@ function runCommand(cmd) {
     case 'export': return openExport();
     case 'info': return state.song ? openSongInfo() : toast('请先打开一首歌');
     case 'marumaru': return state.song ? openMarumaru() : toast('请先打开一首歌');
+    case 'ai-review': return openAiReview();
     case 'translate': return translateMissing();
     case 'tapsync': return startTapSync();
     case 'wordtiming':
@@ -435,6 +437,7 @@ async function boot() {
   initSong();
   initLibrary();
   initSearch();
+  initAiReview();
   initStudy();
   initVocab();
   initExport();

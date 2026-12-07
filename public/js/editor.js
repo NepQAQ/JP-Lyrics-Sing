@@ -915,7 +915,7 @@ export async function readTextFile(file) {
 }
 
 // =============================================================== 修改历史
-const KIND_LABEL = { edit: '编辑', merge: '合并', split: '拆分', mark: '标记', lyrics: '全文', revert: '撤销', timing: '打轴' };
+const KIND_LABEL = { edit: '编辑', merge: '合并', split: '拆分', mark: '标记', lyrics: '全文', revert: '撤销', timing: '打轴', ai: 'AI 校对' };
 
 function timeAgo(ts) {
   const d = Date.now() / 1000 - ts;

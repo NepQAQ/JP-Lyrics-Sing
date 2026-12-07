@@ -172,6 +172,7 @@
   <button type="button" data-cmd="clear-wordtiming">清除逐字时间轴</button>
   <button type="button" data-cmd="tapsync">打轴（给纯文本歌词打时间）</button>
   <button type="button" data-cmd="marumaru">Marumaru 补充注音 / 中文</button>
+  <button type="button" data-cmd="ai-review">AI 校对读音 / 罗马音</button>
   <button type="button" data-cmd="translate">机器翻译补全中文</button>
   <button type="button" data-cmd="reanalyze">重新分析未编辑的行</button>
   <div class="menu-sep"></div>
@@ -487,6 +488,35 @@
   <div class="dlg-body">
     <p class="muted small">选择一个候选，按歌词的词语及上下文补充假名注音；中文翻译仅在整行匹配时补充，手动编辑过的读音不受影响。</p>
     <div id="mm-list" class="sr-list"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-ai" class="dlg wide" aria-labelledby="ai-h">
+  <div class="dlg-head"><h3 id="ai-h">AI 校对读音 / 罗马音</h3><button id="ai-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <p class="muted small">把本曲（未手动编辑的行）的分词、读音和罗马音发送给你配置的 AI 服务，找出可能读错的词。建议需逐条确认后才会应用，并可在「修改历史」撤销。调用会消耗你自己的 AI 额度。</p>
+    <details id="ai-settings" class="ai-settings">
+      <summary>AI 服务设置（OpenAI 兼容接口）</summary>
+      <div class="form-grid">
+        <label class="field"><span>接口地址</span><input id="ai-base" class="input" placeholder="https://api.deepseek.com" spellcheck="false" /></label>
+        <label class="field"><span>模型</span><input id="ai-model" class="input" placeholder="deepseek-chat" spellcheck="false" /></label>
+      </div>
+      <label class="field"><span>API Key</span><input id="ai-key" class="input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…" /></label>
+      <div class="form-row">
+        <label class="chk"><input id="ai-remember" type="checkbox" /> 在本机记住 API Key</label>
+        <span class="muted small">Key 只保存在当前浏览器，不会同步到云端或导出；不勾选则关闭页面后清除。</span>
+        <button id="ai-test" class="btn small" type="button">测试连接</button>
+      </div>
+    </details>
+    <div id="ai-status" class="ai-status small" role="status" aria-live="polite"></div>
+    <div id="ai-list" class="ai-list"></div>
+  </div>
+  <div class="dlg-foot">
+    <button id="ai-cancel-run" class="btn ghost" type="button" hidden>停止</button>
+    <button id="ai-all" class="btn ghost" type="button" disabled>全选 / 全不选</button>
+    <span class="grow"></span>
+    <button id="ai-run" class="btn" type="button">开始校对</button>
+    <button id="ai-apply" class="btn primary" type="button" disabled>应用选中建议</button>
   </div>
 </dialog>
 

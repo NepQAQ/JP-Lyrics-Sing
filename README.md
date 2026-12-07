@@ -11,7 +11,7 @@
 | 曲库 | 左侧曲库列表（筛选 / 徽章：有音频、同步/估算时间轴、手动修改行数）；歌曲信息编辑；更换/删除音频；删除歌曲 |
 | 本地导入 | 一次选择 / 拖入多个文件，按扩展名 → MIME → 文件头 / 文本内容自动识别「歌曲」与「歌词」（识别错可手动改）；多首歌一起导入时按文件名自动配对；NCM 在浏览器 Web Worker 中还原并读取歌名/歌手；歌名优先级：NCM 元数据 > LRC `[ti]/[ar]` > 文件名 `歌手 - 歌名`；无歌词时导入后自动打开联网搜索 |
 | 联网歌词 | 网易云（经自建 Worker 代理，含翻译 / 逐字 yrc）、LRCLIB（同步 / 纯文本）、曲库内搜索；结果可「新建到曲库」或「绑定到当前歌曲（保留已上传音频）」；同来源同 ID 去重 |
-| 自动补充 | 逐字时间轴（网易云 yrc 优先，PetitLyrics 兜底，本地导入的歌也会自动获取一次）；Marumaru 注音（演唱读法）+ 中文；MyMemory 机器翻译补全中文 |
+| 自动补充 | 逐字时间轴（网易云 yrc 优先，PetitLyrics 兜底，本地导入的歌也会自动获取一次）；Marumaru 注音（演唱读法）+ 中文；MyMemory 机器翻译补全中文；AI 校对读音 / 罗马音（可选，自配 AI 接口） |
 | 播放 | 本地音频 / 计时器（配合外部播放器）两种音源；全局倍速 0.5–1.5×（变速保持音高，可关）；歌词偏移 ±0.1s 微调与一键「对齐」（A）；单句播放 / 单句循环（起止按逐字时间或音拍估算，不会切进下一句）；上/下一句；逐字 KTV 进度（无逐字数据时按音拍加权）；跟唱模式自动居中 |
 | 打轴 | 纯文本歌词边听边按 `T` 给每句打时间，完成后时间轴变为「同步」 |
 | 分词显示 | kuromoji 分词后按「文节」组合成单词（`風に`、`触った`、`中で`）；单词样式：边框 / 交替底色 / 下划线 / 无，可「仅长句启用」；布局：分行（原文 / 罗马音 / 中文）或逐词对照（每个词竖排：注音-汉字-罗马音）；悬停原文词 ↔ 罗马音词互相高亮 |
@@ -24,6 +24,8 @@
 快捷键：`空格` 播放/暂停 · `←/→` 上/下一句 · `[ / ]` 降速/升速 · `R` 单句循环 · `A` 对齐（在某句刚开始唱时按）· `E` 编辑模式 · `T` 打点（打轴中）· `Esc` 取消选中 · 行编辑器 `Ctrl+Enter` 保存。
 
 Marumaru 注音支持按词及其上下文匹配分行或文字略有差异的歌词；上下文相同但读音冲突的词不自动覆盖。不同分行的中文翻译不会自动套用，以免错位。手动编辑过的分词和读音不会被覆盖。
+
+**AI 校对读音 / 罗马音**（「更多」菜单，思路参考 [meilawiet/Japanese-song-learning-website](https://github.com/meilawiet/Japanese-song-learning-website)）：把本曲未手动编辑行的分词、读音、罗马音发送给你自己配置的 OpenAI 兼容接口（默认 DeepSeek `https://api.deepseek.com` / `deepseek-chat`，也可用本机 `http://localhost` 服务），AI 只返回可能读错的词。建议会被严格校验（必须指向真实的词、读音为假名且覆盖整个词面、罗马音与读音一致），逐条勾选确认后才写入，相同歌词的行一起修改，并可在「修改历史」撤销。浏览器直连该接口，API Key 只保存在本机浏览器（默认会话级，可勾选「记住」），不经过 Worker、不参与云同步或导出；调用费用由你的 AI 账户承担。
 
 ## 架构说明
 
@@ -75,6 +77,12 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 | 服务 | 端点 | 用途 | 是否必须 |
 |------|------|------|----------|
 | [MyMemory](https://mymemory.translated.net/) | `GET https://api.mymemory.translated.net/get` | 日语歌词自动翻译为中文 | 否（仅在开启「自动翻译」时调用） |
+
+### AI 校对（可选）
+
+| 服务 | 端点 | 用途 | 是否必须 |
+|------|------|------|----------|
+| 用户自配 OpenAI 兼容接口（默认 [DeepSeek](https://api-docs.deepseek.com/)） | `POST {接口地址}/chat/completions` | AI 校对读音 / 罗马音，需服务允许浏览器跨域 | 否（仅在手动点「开始校对」时调用） |
 
 ### 语音合成 (TTS)
 
@@ -199,9 +207,9 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 ├── public/               # 静态前端（零构建，可直接托管）
 │   ├── index.html        # 单页：顶栏、曲库侧栏、歌词区、学习区、播放条、所有 <dialog>
 │   ├── css/app.css       # 全部样式（:root 颜色 token，深色模式只改 token）
-│   ├── js/               # 16 个 ES Modules（api / state / main / library / song / player /
+│   ├── js/               # ES Modules（api / state / main / library / song / player /
 │   │                     #   render / editor / search / timing / analyzer / kana / study /
-│   │                     #   export / tts / util）
+│   │                     #   export / tts / util / ai（AI 校对界面）/ ai-review（AI 校对校验逻辑）等）
 │   ├── ncm-worker.js     # NCM 还原 + 元数据解密（Web Worker）
 │   ├── lib/              # kuromoji.js、kuroshiro、aes-js、NCM-LICENSES.txt
 │   └── dict/             # kuromoji IPADIC 词典（长缓存）

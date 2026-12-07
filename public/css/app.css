@@ -471,6 +471,14 @@ body[data-app="study"] .study { display: block; }
 :root.player-collapsed .word-toolbar { bottom: calc(var(--player-safe) + 10px); }
 :root.player-collapsed .toast { bottom: calc(var(--player-safe) + 16px); }
 .player-main { display: flex; align-items: center; gap: 4px; }
+@media (min-width: 721px) {
+  .player { padding-top: 5px; padding-bottom: 5px; grid-template-rows: 1fr; }
+  .player .status {
+    position: absolute; bottom: 100%; left: 14px; max-width: calc(100% - 28px);
+    padding: 0 6px; background: var(--surface); border-radius: 4px; pointer-events: none;
+  }
+  .player .status:empty { display: none; }
+}
 .play-btn {
   width: 42px; height: 42px; border-radius: 50%; border: 0; background: var(--text); color: var(--bg); display: grid; place-items: center; cursor: pointer;
 }

@@ -14,6 +14,7 @@ import { initSong, openSong, updateSongHeader, translateMissing, analyzeSong, fe
 import { initLibrary, refreshLibrary, openImport, openSongInfo, toggleSidebar } from './library.js';
 import { initSearch, openSearch, openMarumaru } from './search.js';
 import { initAiReview, openAiReview } from './ai.js';
+import { initKtvSync, openKtvSync } from './ktv-sync.js';
 import { initStudy, syncStudyVoice } from './study.js';
 import { initVocab, openVocab } from './vocab.js';
 import { initExport, openExport } from './export.js';
@@ -289,6 +290,7 @@ function runCommand(cmd) {
     case 'info': return state.song ? openSongInfo() : toast('请先打开一首歌');
     case 'marumaru': return state.song ? openMarumaru() : toast('请先打开一首歌');
     case 'ai-review': return openAiReview();
+    case 'ktv-sync': return openKtvSync();
     case 'translate': return translateMissing();
     case 'tapsync': return startTapSync();
     case 'wordtiming':
@@ -438,6 +440,7 @@ async function boot() {
   initLibrary();
   initSearch();
   initAiReview();
+  initKtvSync();
   initStudy();
   initVocab();
   initExport();

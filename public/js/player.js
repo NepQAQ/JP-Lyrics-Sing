@@ -16,6 +16,7 @@ export const player = {
   timerRunning: false,
   timerBase: 0,           // 计时器：暂停时累计的歌词时间
   timerStartedAt: 0,      // performance.now()
+  timerDuration: null,
   segment: null,          // {lineId, lineIds, start, end, loop}（单句时 lineIds 长度 1）
   hasAudio: false,
 };
@@ -185,6 +186,7 @@ export function loadSongAudio(song) {
   }
   player.timerBase = 0;
   player.timerRunning = false;
+  player.timerDuration = null;
   a.playbackRate = player.rate;
   updateTimeUI();
   updatePlayUI();
@@ -197,6 +199,7 @@ export function setMode(mode, { quiet = false } = {}) {
   }
   if (player.mode !== mode) pause();
   player.mode = mode;
+  if (mode === 'audio') player.timerDuration = null;
   document.body.dataset.source = mode;
   $$('button[data-source]').forEach(b => b.classList.toggle('active', b.dataset.source === mode));
   applyVolume(); // 计时模式下音量滑杆置灰
@@ -600,7 +603,7 @@ function updateTimeUI() {
   if (player.mode === 'timer') {
     cur.textContent = fmtTime(lyricTime());
     const last = state.song?.lines?.at?.(-1);
-    const total = last ? last.time + 5 : 0;
+    const total = player.timerDuration ?? (last ? last.time + 5 : 0);
     dur.textContent = total ? fmtTime(total, 0) : '--:--';
     if (!bar._dragging) bar.value = total ? String(Math.min(1000, lyricTime() / total * 1000)) : '0';
   } else {
@@ -653,7 +656,7 @@ export function initPlayer() {
     const frac = Number(bar.value) / 1000;
     if (player.mode === 'timer') {
       const last = state.song?.lines?.at?.(-1);
-      seekLyric(frac * (last ? last.time + 5 : 0));
+      seekLyric(frac * (player.timerDuration ?? (last ? last.time + 5 : 0)));
     } else if (Number.isFinite(a.duration)) {
       a.currentTime = frac * a.duration;
     }

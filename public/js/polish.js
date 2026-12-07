@@ -57,30 +57,37 @@
     var item = activeItem(seg);
     if (!thumb || !item || seg.offsetParent === null || !item.offsetWidth) {
       if (thumb) thumb.style.opacity = '0';
+      seg._jplsHidden = true;
       return;
     }
-    // 用相对坐标而不是 offsetLeft：label 也是定位元素，span 的 offsetParent 是 label 而不是 .seg
-    var sr = seg.getBoundingClientRect();
-    var ir = item.getBoundingClientRect();
-    var x = ir.left - sr.left - seg.clientLeft;
-    var y = ir.top - sr.top - seg.clientTop;
-    var goingLeft = seg._jplsX !== undefined && seg._jplsX !== x;
-    var dir = seg._jplsX === undefined ? 0 : (x < seg._jplsX ? -1 : 1);
-    var first = seg._jplsX === undefined;
-    // 第一次定位不做过渡：否则页面一打开，顶栏 tab 的胶囊会从 0 宽「长」出来，像在乱动
-    if (first) thumb.classList.add('no-anim');
+    // 沿 offsetParent 累加，避免弹层缩放动画影响坐标；span 的 offsetParent 是 label。
+    var x = 0, y = 0, node = item;
+    while (node && node !== seg) {
+      x += node.offsetLeft;
+      y += node.offsetTop;
+      node = node.offsetParent;
+    }
+    var first = seg._jplsX === undefined || seg._jplsHidden;
+    var changed = !first && seg._jplsItem !== item;
+    var dir = x < seg._jplsX ? -1 : 1;
+    if (first) {
+      thumb.classList.remove('is-moving', 'from-right', 'from-left');
+      thumb.classList.add('no-anim');
+    }
     thumb.style.opacity = '1';
     thumb.style.width = item.offsetWidth + 'px';
     thumb.style.height = item.offsetHeight + 'px';
     thumb.style.top = y + 'px';
     thumb.style.translate = x + 'px 0';
     if (first) { void thumb.offsetWidth; thumb.classList.remove('no-anim'); }
-    if (goingLeft && !reduced && !seg.classList.contains('app-tabs')) {
+    if (changed && !reduced && !seg.classList.contains('app-tabs')) {
       thumb.classList.remove('is-moving', 'from-right', 'from-left');
       void thumb.offsetWidth;
       thumb.classList.add('is-moving', dir < 0 ? 'from-left' : 'from-right');
     }
     seg._jplsX = x;
+    seg._jplsItem = item;
+    seg._jplsHidden = false;
   }
 
   function syncAllSegs() {
@@ -222,6 +229,7 @@
     var need = false;
     for (var i = 0; i < list.length; i++) {
       var el = list[i].target;
+      if (el.classList && el.classList.contains('jpls-thumb')) continue;
       if (el.closest && (el.closest('.seg') || el.classList && el.classList.contains('popover') || el.classList.contains('seg'))) { need = true; break; }
     }
     if (need) syncAllSegs();

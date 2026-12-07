@@ -238,7 +238,11 @@
   .player .offset { gap: 6px; }
   .player .offset input { width: 64px; padding: 4px 6px; }
   .player .btn.small { height: 34px; padding: 0 14px; font-size: 13px; }
-  .player .status { grid-column: 1 / -1; grid-row: 3; height: 16px; font-size: 12px; }
+  .player .status {
+    position: static; max-width: none; padding: 0; background: none;
+    grid-column: 1 / -1; grid-row: 3; height: 16px; font-size: 12px;
+  }
+  .player .status:empty { display: block; }
   .player-collapse { top: 2px; right: 10px; }
 
   /* 顶栏：账号只留图标、空闲云图标收起、搜索 / 导入 / 编辑只留图标，把宽度还给歌名 */

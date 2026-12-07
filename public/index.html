@@ -171,6 +171,7 @@
   <button type="button" data-cmd="wordtiming">获取逐字时间轴（网易云 / PetitLyrics）</button>
   <button type="button" data-cmd="clear-wordtiming">清除逐字时间轴</button>
   <button type="button" data-cmd="tapsync">打轴（给纯文本歌词打时间）</button>
+  <button type="button" data-cmd="ktv-sync">KTV 音频识别对齐</button>
   <button type="button" data-cmd="marumaru">Marumaru 补充注音 / 中文</button>
   <button type="button" data-cmd="ai-review">AI 校对读音 / 罗马音</button>
   <button type="button" data-cmd="translate">机器翻译补全中文</button>
@@ -488,6 +489,19 @@
   <div class="dlg-body">
     <p class="muted small">选择一个候选，按歌词的词语及上下文补充假名注音；中文翻译仅在整行匹配时补充，手动编辑过的读音不受影响。</p>
     <div id="mm-list" class="sr-list"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-ktv" class="dlg" aria-labelledby="ktv-h">
+  <div class="dlg-head"><h3 id="ktv-h">KTV 音频识别对齐</h3><button id="ktv-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <p>请先选择带同步时间轴及本机参考音频的歌曲，然后播放 KTV 音频并点击识别。识别后进入不播放音频的计时模式。</p>
+    <p class="muted small">试验功能：录音只在本机匹配，不上传。不同伴奏、变调、噪声或重复副歌可能导致识别失败；KTV 暂停或跳转后需重新识别。</p>
+    <div id="ktv-status" class="small" role="status" aria-live="polite"></div>
+  </div>
+  <div class="dlg-foot">
+    <button id="ktv-stop" class="btn ghost" type="button" hidden>停止</button>
+    <button id="ktv-start" class="btn primary" type="button">开始识别</button>
   </div>
 </dialog>
 

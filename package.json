@@ -1,0 +1,9 @@
+{
+  "name": "jp-lyrics-sing",
+  "private": true,
+  "description": "日语/英语/韩语歌词跟唱学习工具（纯前端）",
+  "scripts": {
+    "build": "node -e \"\"",
+    "index:marumaru": "node scripts/build-marumaru-index.mjs"
+  }
+}

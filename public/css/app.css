@@ -259,6 +259,10 @@ body.mode-sing .line.active { background: var(--surface); box-shadow: var(--shad
 body.mode-read .line.active { background: var(--accent-soft); }
 .line.segment { box-shadow: inset 3px 0 0 var(--accent); }
 .line.tap-next { outline: 2px dashed var(--accent); outline-offset: 2px; opacity: 1 !important; }
+.line.sel { box-shadow: inset 0 0 0 2px var(--accent), inset 3px 0 0 var(--accent); background: color-mix(in srgb, var(--accent-soft) 72%, transparent); }
+.line.sel .line-tools { opacity: 1; }
+#lyrics.selecting .line:hover { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+#lyrics.selecting .line { user-select: none; }
 .line.edited::before {
   content: ""; position: absolute; left: 2px; top: 16px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: .7;
 }
@@ -475,6 +479,23 @@ body[data-app="study"] .study { display: block; }
 .player-seek input[type=range] { flex: 1; accent-color: var(--accent); min-width: 60px; }
 .time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); min-width: 52px; text-align: center; }
 .player-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.volume { position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 8px; white-space: nowrap; }
+.volume input[type=range] { width: 72px; accent-color: var(--accent); margin: 0; }
+.volume input[type=range]:disabled { opacity: .45; cursor: not-allowed; }
+#btn-mute { flex: none; }
+#btn-mute svg { width: 15px; height: 15px; }
+#btn-mute .ic-off { display: none; }
+#btn-mute.muted .ic-on { display: none; }
+#btn-mute.muted .ic-off { display: block; }
+#btn-mute.muted { color: var(--danger); }
+#btn-multi[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.selbar {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--player-h) + var(--player-safe) + 10px); z-index: 35;
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--accent); box-shadow: var(--shadow);
+}
+:root.player-collapsed .selbar { bottom: calc(var(--player-safe) + 10px); }
+.selbar[hidden] { display: none; }
 .rate { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; white-space: nowrap; }
 .rate-label { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
 .rate select { position: absolute; inset: 0; opacity: 0; cursor: pointer; }

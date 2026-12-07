@@ -30,6 +30,8 @@ const DEFAULT_SETTINGS = {
   kanaScript: 'hiragana',   // 注音显示：hiragana | katakana
   playbackRate: 1.0,
   preservePitch: true,
+  volume: 1.0,              // 音量（0~1）
+  muted: false,             // 静音（volume 保留原值，取消静音恢复）
   applySameLines: true,     // 编辑一行时同步到本曲相同歌词行
   voice: 'cn-default',
   fontScale: 1.0,          // 全局字号倍率（所有行统一缩放）

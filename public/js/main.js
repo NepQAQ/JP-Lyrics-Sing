@@ -5,9 +5,10 @@ import { api } from './api.js';
 import { applyDisplayClasses, renderSong, rerenderAllLines } from './render.js';
 import { setUserDict, ensureTokenizer } from './analyzer.js';
 import {
-  initPlayer, setRate, stepRate, togglePlay, stepLine, toggleLoopCurrent, seekLyric, playLine,
-  player, noteUserScroll, startTapSync, tap, untap, tapSync, clearSegment, centerLine, RATES, calibrateOffset,
+  initPlayer, setRate, stepRate, togglePlay, stepLine, toggleLoopCurrent, seekLyric, playLine, loopSelection,
+  player, noteUserScroll, startTapSync, tap, untap, tapSync, clearSegment, centerLine, RATES, calibrateOffset, stepVolume,
 } from './player.js';
+import { selection } from './selection.js';
 import { initEditor, setEditing, openLineEditor, openFulltext, openHistory, openDictionary } from './editor.js';
 import { initSong, openSong, updateSongHeader, translateMissing, analyzeSong, fetchWordTiming, clearWordTiming } from './song.js';
 import { initLibrary, refreshLibrary, openImport, openSongInfo, toggleSidebar } from './library.js';
@@ -33,7 +34,7 @@ function patchSettings(patch, { rerender = false } = {}) {
   setTimeout(() => { if (pendingPatch === p) pendingPatch = {}; }, 500);
   applyDisplayClasses();
   syncSettingsUI();
-  if (rerender) rerenderAllLines();
+  if (rerender) { rerenderAllLines(); syncSelLineClasses(); }
 }
 bus.on('settings:patch', (p) => patchSettings(p));
 // 打开歌曲时语种随歌曲恢复（song.js）：只同步 UI（单选钮），不改全局设置
@@ -207,6 +208,8 @@ function togglePopover(sel, anchorSel) {
 }
 
 // ---------------------------------------------------------------- 歌词区交互
+let lastClickLineId = null; // Shift+点击的区间起点
+
 function initLyricsInteractions() {
   const view = $('#lyrics');
   view.addEventListener('click', (e) => {
@@ -227,12 +230,24 @@ function initLyricsInteractions() {
       else if (act === 'edit') openLineEditor(line);
       return;
     }
+    // 多行选择：Shift+点击做区间选择（从上次点击的行起）、开启模式或 Ctrl/Cmd+点击切换单行，均不 seek
+    const allIds = () => (state.song?.lines || []).map(l => l.id);
+    if (!state.editing && e.shiftKey && lastClickLineId && lastClickLineId !== line.id) {
+      selection.addRange(lastClickLineId, line.id, allIds());
+      return;
+    }
+    if (!state.editing && (selection.isActive() || e.ctrlKey || e.metaKey)) {
+      selection.toggle(line.id);
+      lastClickLineId = line.id;
+      return;
+    }
     if (state.editing) {
       const w = e.target.closest('.jp .w, .ro .rw, .ro .ipa-w');
       if (w) bus.emit('word:click', { ev: e, el: lineEl.querySelector(`.jp [data-wi="${w.dataset.wi}"]`) || w });
       return;
     }
     if (window.getSelection()?.toString()) return;
+    lastClickLineId = line.id;
     clearSegment();
     seekLyric(Math.max(0, lineStart(line) - LINE_PREROLL));
     if (state.settings.viewMode !== 'read' || player.mode === 'timer') centerLine(lineEl);
@@ -291,6 +306,13 @@ function runCommand(cmd) {
 // ---------------------------------------------------------------- 键盘
 function initKeyboard() {
   document.addEventListener('keydown', (e) => {
+    // 音量微调放在通用修饰键守卫之前（Ctrl/Cmd+↑/↓）
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (isTypingTarget(e.target) || document.querySelector('dialog[open]') || state.appMode !== 'lyrics') return;
+      e.preventDefault();
+      stepVolume(e.key === 'ArrowUp' ? 0.05 : -0.05);
+      return;
+    }
     if (isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return;
     if (state.appMode !== 'lyrics') return;
@@ -307,8 +329,60 @@ function initKeyboard() {
     else if (k === 'r' || k === 'R') toggleLoopCurrent();
     else if (k === 'a' || k === 'A') calibrateOffset();
     else if (k === 'e' || k === 'E') setEditing(!state.editing);
-    else if (k === 'Escape' && state.editing) setEditing(false);
+    else if (k === 'm' || k === 'M') toggleMultiSelect();
+    else if (k === '-' || k === '_') stepVolume(-0.05);
+    else if (k === '=' || k === '+') stepVolume(0.05);
+    else if (k === 'Escape') {
+      if (state.editing) setEditing(false);
+      else if (selection.isActive() || selection.size() > 0) {
+        if (selection.isActive()) selection.setActive(false); // 关模式同时清选区
+        else selection.clear();
+      }
+    }
   });
+}
+
+// ---------------------------------------------------------------- 多行选区
+function toggleMultiSelect(force) {
+  const on = force === undefined ? !selection.isActive() : !!force;
+  selection.setActive(on);
+  if (on) toast('多行选择：点击行加入选区，Shift+点击选区间，Esc 清空', { ms: 2200 });
+}
+
+/** 重渲染（设置变化等）后恢复选中行的 .sel 高亮 */
+function syncSelLineClasses() {
+  const ids = new Set(selection.get());
+  $$('.line').forEach(el => el.classList.toggle('sel', ids.has(el.dataset.id)));
+}
+
+function initSelectionUI() {
+  const bar = $('#selbar');
+  const lyrics = $('#lyrics');
+  const btnMulti = $('#btn-multi');
+  const btnLoop = $('#btn-loop');
+  const practice = $('#btn-sel-practice');
+  function refreshBar() {
+    const n = selection.size();
+    bar.hidden = n === 0;
+    $('#selbar-count').textContent = n > 0 ? `已选 ${n} 句` : '';
+    practice.textContent = `练习选区（${n} 句）`;
+    if (n > 0) { btnLoop.title = `循环：选区 ${n} 句（R）`; btnLoop.setAttribute('aria-label', btnLoop.title); }
+    else { btnLoop.title = '单句循环（R）'; btnLoop.setAttribute('aria-label', '单句循环'); }
+  }
+  selection.onChange(() => { syncSelLineClasses(); refreshBar(); });
+  selection.onMode((on) => {
+    btnMulti.setAttribute('aria-pressed', on ? 'true' : 'false');
+    lyrics.classList.toggle('selecting', on);
+    syncSelLineClasses();
+    refreshBar(); // 模式关闭时选区已清空，标题复位
+  });
+  btnMulti.addEventListener('click', () => toggleMultiSelect());
+  practice.addEventListener('click', loopSelection);
+  $('#btn-sel-clear').addEventListener('click', () => selection.clear());
+  // 换歌 / 关闭歌曲时清空选区，避免跨歌曲串选
+  bus.on('song:opened', () => { selection.clear(); lastClickLineId = null; });
+  bus.on('song:closed', () => { selection.setActive(false); lastClickLineId = null; });
+  refreshBar();
 }
 
 // ---------------------------------------------------------------- 应用模式（歌词 / 学习 / 单词本）
@@ -365,6 +439,7 @@ async function boot() {
   initVocab();
   initExport();
   initLyricsInteractions();
+  initSelectionUI();
   initKeyboard();
   initCloudUI();
   initCloud(); // 绑定云同步监听（须在 initAuth 之前，确保收到 auth:changed）

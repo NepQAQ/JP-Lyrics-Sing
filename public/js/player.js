@@ -4,7 +4,8 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { renderLineContent } from './render.js';
 import { getWords, isWordMarks } from './english.js';
-import { lineStart, segmentRange, karaokeProgress, weightedChars, findActiveLineIdx, LINE_PREROLL } from './timing.js';
+import { lineStart, segmentRange, rangeForLines, karaokeProgress, weightedChars, findActiveLineIdx, LINE_PREROLL } from './timing.js';
+import { selection } from './selection.js';
 
 export const RATES = [0.5, 0.6, 0.75, 0.85, 1, 1.25, 1.5];
 const audio = () => $('#audio');
@@ -15,7 +16,7 @@ export const player = {
   timerRunning: false,
   timerBase: 0,           // 计时器：暂停时累计的歌词时间
   timerStartedAt: 0,      // performance.now()
-  segment: null,          // {lineId, start, end, loop}
+  segment: null,          // {lineId, lineIds, start, end, loop}（单句时 lineIds 长度 1）
   hasAudio: false,
 };
 
@@ -103,6 +104,52 @@ export function stepRate(dir) {
   toast(`播放速度 ${next}×`, { ms: 900 });
 }
 
+// ------------------------------------------------------------ 音量
+/** 把 volume/muted 设置同步到 <audio> 与音量控件（集中调用点：init / src 变更 / 设置变化） */
+export function applyVolume() {
+  const s = state.settings || {};
+  const muted = s.muted === true;
+  const vol = Math.max(0, Math.min(1, Number(s.volume ?? 1)));
+  audio().volume = muted ? 0 : vol;
+  const slider = $('#volume');
+  if (slider) {
+    slider.value = String(vol);
+    slider.disabled = player.mode === 'timer';
+    slider.title = player.mode === 'timer' ? '计时模式下音量由外部播放器控制' : '音量（- / = 调节，Ctrl+↑/↓ 微调）';
+  }
+  const btn = $('#btn-mute');
+  if (btn) {
+    btn.classList.toggle('muted', muted);
+    btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    btn.title = muted ? '取消静音' : '静音';
+  }
+}
+
+/** 设置音量（0~1）。save=false 仅即时生效不持久化 */
+export function setVolume(v, { save = true } = {}) {
+  v = Math.max(0, Math.min(1, Number(v) || 0));
+  const patch = { volume: v };
+  if (v > 0) patch.muted = false;
+  if (save) bus.emit('settings:patch', patch);
+  else Object.assign(state.settings, patch);
+  applyVolume();
+}
+
+/** 静音切换：volume 字段保持原值，取消静音后恢复 */
+export function toggleMute() {
+  bus.emit('settings:patch', { muted: !(state.settings?.muted === true) });
+  applyVolume();
+}
+
+/** 快捷键步进音量（±0.05），从静音恢复 */
+export function stepVolume(d) {
+  const s = state.settings || {};
+  const cur = s.muted === true ? 0 : Math.max(0, Math.min(1, Number(s.volume ?? 1)));
+  const next = Math.round(Math.max(0, Math.min(1, cur + d)) * 100) / 100;
+  setVolume(next);
+  toast(s.muted === true && d > 0 ? `取消静音，音量 ${Math.round(next * 100)}%` : `音量 ${Math.round(next * 100)}%`, { ms: 900 });
+}
+
 // ------------------------------------------------------------ 音源
 let audioLoadToken = 0;
 export function loadSongAudio(song) {
@@ -129,6 +176,7 @@ export function loadSongAudio(song) {
       updateTimeUI();
       updatePlayUI();
     });
+    applyVolume(); // src 变更后部分浏览器会重置音量
   } else {
     a.removeAttribute('src');
     a.load();
@@ -151,6 +199,7 @@ export function setMode(mode, { quiet = false } = {}) {
   player.mode = mode;
   document.body.dataset.source = mode;
   $$('button[data-source]').forEach(b => b.classList.toggle('active', b.dataset.source === mode));
+  applyVolume(); // 计时模式下音量滑杆置灰
   updateTimeUI();
   updatePlayUI();
 }
@@ -280,23 +329,52 @@ function clearKaraoke(line) {
   if (jp?._karaoke || ro?._karaoke) renderLineContent(line);
 }
 
-// ------------------------------------------------------------ 单句播放 / 循环
+// ------------------------------------------------------------ 单句 / 选区播放
 export function lineRange(line) {
   const lines = state.song.lines;
   return segmentRange(lines, lines.indexOf(line));
 }
 
-export function playLine(line, { loop = false } = {}) {
-  if (!line) return;
+/** segment.lineIds（旧数据 / 手写兜底：单句 shape 无 lineIds 字段时视为 [lineId]） */
+function segmentLineIds(seg) {
+  if (Array.isArray(seg?.lineIds) && seg.lineIds.length) return seg.lineIds;
+  return seg?.lineId ? [seg.lineId] : [];
+}
+
+/** 播放多句区间（歌词行 id 列表，顺序无关，按歌曲行序取范围）；loop=true 时循环 */
+export function playLines(lineIds, { loop = false } = {}) {
+  const all = state.song?.lines || [];
+  const lines = (lineIds || [])
+    .map((id) => all.find((l) => l.id === id))
+    .filter(Boolean)
+    .sort((a, b) => all.indexOf(a) - all.indexOf(b));
+  if (!lines.length) return;
   if (player.mode === 'audio' && !player.hasAudio) {
     toast('没有音频，无法播放原曲片段');
     return;
   }
-  const { start, end } = lineRange(line);
-  player.segment = { lineId: line.id, start, end, loop };
+  const idxs = lines.map((l) => all.indexOf(l));
+  const { start, end } = rangeForLines(all, Math.min(...idxs), Math.max(...idxs));
+  player.segment = { lineId: lines[0].id, lineIds: lines.map((l) => l.id), start, end, loop };
   seekLyric(start);
   play();
   updateSegmentUI();
+}
+
+export function playLine(line, { loop = false } = {}) {
+  if (!line) return;
+  playLines([line.id], { loop });
+}
+
+/** 练习当前多行选区：循环播放选中的整段，并退出多行选择模式 */
+export function loopSelection() {
+  const ids = selection.get();
+  if (!ids.length) return;
+  // 先清空选区（会触发 refreshBar 复位标题），再 playLines 让 updateSegmentUI 的标题最终生效
+  selection.setActive(false);
+  selection.clear();
+  playLines(ids, { loop: true });
+  toast(`选区循环：${ids.length} 句`, { ms: 1400 });
 }
 
 export function clearSegment() {
@@ -307,17 +385,18 @@ export function clearSegment() {
 export function toggleLoopCurrent() {
   if (player.segment?.loop) {
     clearSegment();
-    toast('已关闭单句循环', { ms: 1000 });
+    toast('已关闭循环', { ms: 1000 });
     return;
   }
+  // 有多行选区时对选区循环，否则对当前句
+  if (selection.size() > 0) { loopSelection(); return; }
   const lines = state.song?.lines || [];
   const line = lines[state.activeIdx >= 0 ? state.activeIdx : 0];
   if (!line) return;
-  const { start, end } = lineRange(line);
-  player.segment = { lineId: line.id, start, end, loop: true };
+  playLines([line.id], { loop: true });
   updateSegmentUI();
   toast(`单句循环：第 ${lines.indexOf(line) + 1} 句`, { ms: 1200 });
-  if (!isPlaying()) { seekLyric(start); play(); }
+  if (!isPlaying()) { seekLyric(player.segment.start); play(); }
 }
 
 function checkSegment() {
@@ -340,11 +419,19 @@ function checkSegment() {
 
 function updateSegmentUI() {
   const seg = player.segment;
+  const ids = seg ? segmentLineIds(seg) : [];
   $('#btn-loop').classList.toggle('active', !!seg?.loop);
+  const btnLoop = $('#btn-loop');
+  if (btnLoop) {
+    btnLoop.title = seg?.loop && ids.length > 1 ? `循环：选区 ${ids.length} 句（R）` : '单句循环（R）';
+    btnLoop.setAttribute('aria-label', btnLoop.title);
+  }
   $$('.line.segment').forEach(el => el.classList.remove('segment'));
   if (seg) {
-    const el = state.song?.lines?.find(l => l.id === seg.lineId)?._el;
-    el?.classList.add('segment');
+    // 区间内每一句都高亮（单句时 lineIds 长度 1）
+    ids.forEach(id => {
+      state.song?.lines?.find(l => l.id === id)?._el?.classList.add('segment');
+    });
   }
   $$('.line .tool[data-act="play"]').forEach(btn => {
     const id = btn.closest('.line')?.dataset.id;
@@ -365,8 +452,19 @@ export function stepLine(dir) {
     next = Math.min(lines.length - 1, cur + 1);
   }
   if (player.segment?.loop) {
+    const ids = segmentLineIds(player.segment);
+    if (ids.length > 1) {
+      // 多句区间：区间内移动只 seek（区间保持不变）；越界退化为单句循环
+      const idxs = ids.map(id => lines.findIndex(l => l.id === id)).filter(i => i >= 0);
+      const lo = Math.min(...idxs), hi = Math.max(...idxs);
+      if (next >= lo && next <= hi) {
+        seekLyric(Math.max(0, lineStart(lines[next]) - LINE_PREROLL));
+        centerLine(lines[next]._el);
+        return;
+      }
+    }
     const { start, end } = lineRange(lines[next]);
-    player.segment = { lineId: lines[next].id, start, end, loop: true };
+    player.segment = { lineId: lines[next].id, lineIds: [lines[next].id], start, end, loop: true };
     updateSegmentUI();
   }
   seekLyric(Math.max(0, lineStart(lines[next]) - LINE_PREROLL));
@@ -526,7 +624,7 @@ function updatePlayUI() {
 
 export function initPlayer() {
   const a = audio();
-  a.addEventListener('play', () => { startLoop(); updatePlayUI(); });
+  a.addEventListener('play', () => { startLoop(); updatePlayUI(); applyVolume(); });
   a.addEventListener('pause', () => { updatePlayUI(); syncHighlight(); });
   a.addEventListener('ended', updatePlayUI);
   a.addEventListener('timeupdate', () => { if (!isPlaying()) { syncHighlight(); updateTimeUI(); } });
@@ -534,6 +632,7 @@ export function initPlayer() {
   a.addEventListener('loadedmetadata', () => {
     a.playbackRate = player.rate;
     a.preservesPitch = state.settings.preservePitch !== false;
+    applyVolume();
     updateTimeUI();
   });
   a.addEventListener('error', () => {
@@ -563,6 +662,21 @@ export function initPlayer() {
 
   $('#rate-select').addEventListener('change', (e) => setRate(Number(e.target.value)));
   $$('button[data-source]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.source)));
+
+  // 音量（不在设置抽屉中，手动绑定；polish.js 会自动为其补齐滑杆样式）
+  const vol = $('#volume');
+  if (vol) {
+    vol.addEventListener('input', (e) => setVolume(Number(e.target.value)));
+    vol.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      stepVolume(e.deltaY < 0 ? 0.05 : -0.05);
+    }, { passive: false });
+  }
+  $('#btn-mute')?.addEventListener('click', toggleMute);
+  // 设置变化（含云同步回填）后重新应用音量
+  bus.on('settings:patch', (patch) => { if ('volume' in patch || 'muted' in patch) applyVolume(); });
+  bus.on('cloud:config-applied', applyVolume);
+  applyVolume();
 
   $('#offset-input').addEventListener('change', (e) => {
     const v = Number(e.target.value);

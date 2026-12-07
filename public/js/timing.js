@@ -231,6 +231,24 @@ export function segmentRange(lines, idx) {
   return { start, end };
 }
 
+/** 多句（选区）播放 / 循环的音频区间：首句带 lead、末句带 trim，索引顺序无关。
+ *  跨过无时间轴行时用末行 lineStart 兜底；保证 end > start（防死循环）。 */
+export function rangeForLines(lines, firstIdx, lastIdx) {
+  if (!Array.isArray(lines) || !lines.length) return { start: 0, end: 1 };
+  let a = Math.max(0, Math.min(lines.length - 1, firstIdx));
+  let b = Math.max(0, Math.min(lines.length - 1, lastIdx));
+  if (a > b) [a, b] = [b, a];
+  const first = segmentRange(lines, a);
+  const last = segmentRange(lines, b);
+  const start = first.start;
+  let end = last.end;
+  // 末句无时间 / rangeForLines 覆盖空行时，至少唱到末句开始
+  const lastStart = lineStart(lines[b]);
+  if (end < lastStart + 0.4) end = lastStart + 0.4;
+  if (end <= start) end = start + 1;
+  return { start, end };
+}
+
 /** 句内 KTV 进度 {p: 0~1, weighted}：weighted=true 表示 p 是按音拍的进度，需经 weightedChars 映射到字符 */
 export function karaokeProgress(lines, idx, t) {
   const line = lines[idx];

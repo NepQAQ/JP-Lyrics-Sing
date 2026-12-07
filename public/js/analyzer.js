@@ -8,6 +8,7 @@ import { toHiragana, kanaToRomaji, wordKanaToRomaji, RE_KANA_ONLY, RE_PUNCT, has
 
 // 歌词原文里的简体字（见 / 梦 / 运…）→ 日本汉字：只用于分词，词面仍保留原文
 import { normalizeKanji } from './kanji-normalize.js';
+import { alignSourceRoma, numberReading, numberReadingInfo } from './source-roma.js';
 
 const DICT_PATH = '/dict/';
 
@@ -87,14 +88,19 @@ function isPunctTok(tok) {
   return RE_PUNCT.test(tok.surface_form) || (tok.pos === '記号' && !/[A-Za-z0-9]/.test(tok.surface_form));
 }
 const isLatinTok = (tok) => /^[A-Za-z0-9'’&.\-]+$/.test(tok.surface_form);
+// 纯数字（半角 / 全角）：与后面的量词合成一个词，按日语读法转成罗马音
+const isNumTok = (tok) => /^[0-9０-９]+$/.test(tok.surface_form);
 
 /** 当前 token 是否并入前一个单词（文节式分组） */
 function attaches(prev, tok) {
   if (!prev) return false;
   if (isPunctTok(tok) || isPunctTok(prev)) return false;
   if (tok.fixed || prev.fixed) return false;
-  if (isLatinTok(tok) || isLatinTok(prev)) return false;
+  if (isLatinTok(tok) && !isNumTok(tok)) return false;
+  if (isLatinTok(prev) && !isNumTok(prev)) return false;
   if (prev.pos === '接頭詞') return true;
+  // 数字 + 量词 / 名词合成一个词：2人 → futari、3回 → sankai、5月 → gogatsu
+  if (isNumTok(prev) && tok.pos === '名詞' && !['固有名詞', '代名詞'].includes(tok.pos_detail_1)) return true;
   switch (tok.pos) {
     case '助詞':
     case '助動詞':
@@ -128,7 +134,22 @@ function startsRomajiRun(tok, idx, prev) {
 function tokensToWord(tokens) {
   const t = tokens.map(x => x.surface_form).join('');
   if (tokens.every(isPunctTok)) return { t, k: '', r: '', p: 1 };
-  if (tokens.length === 1 && isLatinTok(tokens[0])) return { t, k: '', r: t };
+  // 纯拉丁字母 / 数字：原样当罗马音；带来源读音的数字除外（网易云会把 1人 写成 hi to ri）
+  if (tokens.length === 1 && isLatinTok(tokens[0]) && !tokens[0].forcedKana) return { t, k: '', r: t };
+  // 阿拉伯数字没有来源读音时，按日语读法转成罗马音：1人 → hitori、3つ → mittsu、10回 → jukkai、365日 → sanbyakurokujugonichi
+  const numTok = tokens.find(isNumTok);
+  if (numTok && !numTok.forcedKana && !numTok.forcedRomaji) {
+    const info = numberReadingInfo(tokens, tokenKana);
+    const nk = info && info.reading;
+    if (nk && !tokens.some(tok => tok.forcedKana || tok.forcedRomaji)) {
+      const rest = tokens.slice(info.count).map(tok => tok.forcedKana ?? tokenKana(tok));
+      // 数字 + 量词后面的助词（2人で 的 で）仍要发出音来，不能随早退一起丢掉
+      return { t, k: nk + rest.join(''), r: [kanaToRomaji(nk), ...rest.map(kanaToRomaji).filter(Boolean)].join(' ') };
+    }
+    // 量词有来源读音、数字没有（来源把 4443 原样留着）：数字单独按读法补上
+    const nk1 = tokens.length > 1 ? numberReading([numTok], tokenKana) : '';
+    if (nk1) numTok.forcedKana = nk1;
+  }
   const k = tokens.map(tok => tok.forcedKana ?? tokenKana(tok)).join('');
   // 罗马音分段
   const runs = [];
@@ -261,11 +282,14 @@ function readingFromRuby(segs, a, b) {
  * 分析一行文本 → words[]。
  * opts.ruby：外部注音 HTML（来自 Marumaru），用于覆盖 kuromoji 的读音（演唱读法更准）。
  */
-export async function analyzeText(text, { ruby = null } = {}) {
+export async function analyzeText(text, { ruby = null, roma = null } = {}) {
   const src = String(text || '');
   if (!src.trim()) return [];
   await ensureTokenizer();
-  const groups = groupTokens(tokenize(src));
+  const toks = tokenize(src);
+  // 来源罗马音（网易云）：对齐到原文，校正词典猜错的读音，并给阿拉伯数字补上读法
+  if (roma) alignSourceRoma(toks, roma, tokenKana);
+  const groups = groupTokens(toks);
   let words = groups.map(tokensToWord);
 
   // 外部注音覆盖读音
@@ -293,6 +317,11 @@ export function wordsMatchText(words, text) {
 /** 分词结果里是否还有「没有读音、罗马音直接是汉字」的词（旧版本分析过的歌会这样），有则需要重新分析 */
 export function hasUnreadWords(words) {
   return Array.isArray(words) && words.some(w => !w.p && hasKanji(w.r || ''));
+}
+
+/** 分词结果里还有「罗马音仍是阿拉伯数字」的词（旧版本分析过的歌会这样），有则需要重新分析 */
+export function hasUnreadDigits(words) {
+  return Array.isArray(words) && words.some(w => !w.p && /^[0-9０-９]+$/.test(w.t) && (w.r || '') === w.t);
 }
 
 /** 整行罗马音：手动覆盖优先，否则由单词拼接 */

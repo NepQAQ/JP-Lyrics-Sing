@@ -608,9 +608,13 @@ async function fetchLyricData(target) {
   const translationMap = buildLineMap(translationText);
   const romajiMap = buildLineMap(romajiText);
 
-  const normalizedLines = lines.map((line) => {
+  const normalizedLines = lines.map((line, idx) => {
     const lineMs = Math.round(line.time * 1000);
     const translation = lookupLine(translationMap, lineMs);
+    // romalrc 的时间轴常与 lrc 相差数百毫秒；1.5s 内按最近行取，超过就不给，避免串到别的行
+    // 行距很短（快歌）时按下一行起点的一半设上限，避免抢到相邻行的罗马音
+    const nextStartMs = idx + 1 < lines.length ? Math.round(lines[idx + 1].time * 1000) : Infinity;
+    const romaTolerance = Math.min(1500, Math.max(120, (nextStartMs - lineMs) / 2));
     return {
       time: round3(line.time),
       duration: round3(line.duration || 0),
@@ -618,7 +622,7 @@ async function fetchLyricData(target) {
       // zh 与前端现有 LRC 行结构保持一致，translation 作为语义化别名保留。
       zh: translation,
       translation,
-      romaji: lookupLine(romajiMap, lineMs),
+      romaji: lookupLine(romajiMap, lineMs, romaTolerance),
       ...(line.wordTiming && line.wordTiming.length
         ? {
             wordTiming: line.wordTiming.map((word) => ({
@@ -762,7 +766,7 @@ function buildLineMap(text) {
   return map;
 }
 
-function lookupLine(map, lineMs) {
+function lookupLine(map, lineMs, tolerance = 120) {
   if (!map || map.size === 0) return '';
 
   const exact = map.get(lineMs);
@@ -780,7 +784,7 @@ function lookupLine(map, lineMs) {
   }
 
   // 允许翻译时间轴存在几十毫秒的取整误差，但不能跨行硬套。
-  return closestDiff <= 120 ? closestText : '';
+  return closestDiff <= tolerance ? closestText : '';
 }
 
 function pickBestCandidate(candidates, title, artist, duration) {

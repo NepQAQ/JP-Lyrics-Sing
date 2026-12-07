@@ -720,7 +720,7 @@ async function reanalyzeDraft() {
   setStatus('正在分析…');
   try {
     await ensureTokenizer();
-    ed.draft.words = await analyzeText(text, { ruby: ed.line.text === text ? ed.line.ruby : null });
+    ed.draft.words = await analyzeText(text, { ruby: ed.line.text === text ? ed.line.ruby : null, roma: ed.line.text === text ? ed.line.roma : null });
     ed.draft.text = text;
     ed.textDirty = false;
     renderEditor();

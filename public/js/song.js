@@ -3,7 +3,8 @@ import { $, toast, bus, setStatus, sleep, normText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderSong, renderLineContent, rerenderAllLines, applyDisplayClasses } from './render.js';
-import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, fallbackWords, rubyPlainText } from './analyzer.js';
+import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, rubyPlainText } from './analyzer.js';
+import { ROMA_VER } from './source-roma.js';
 import { loadSongAudio, lyricTime, seekLyric, syncHighlight } from './player.js';
 import { isCoarseTiming } from './timing.js';
 import { isEnglish, isKorean, isWordMarks } from './english.js';
@@ -49,6 +50,7 @@ export async function openSong(id, { keepPosition = false } = {}) {
   bus.emit('song:opened', song);
   analyzeSong();
   maybeAutoWordTiming(song);
+  maybeAutoRoma(song);
   return song;
 }
 
@@ -99,8 +101,10 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
   const gen = ++analysisGen;
   const todo = song.lines.filter(ln => {
     if (force || onlyUnedited) return !ln.wordsEdited;
-    // 旧版本把歌词里的简体字分析成了「没有读音的词」：这些行也重新分析一次
-    return !wordsMatchText(ln.words, ln.text) || (!ln.wordsEdited && hasUnreadWords(ln.words));
+    // 旧版本的三类遗留：简体字没有读音、数字仍是数字、带来源罗马音但没用它校正读音（romaVer 落后）
+    return !wordsMatchText(ln.words, ln.text)
+      || (!ln.wordsEdited && (hasUnreadWords(ln.words) || hasUnreadDigits(ln.words)))
+      || (!ln.wordsEdited && ln.roma && ln.romaVer !== ROMA_VER);
   });
   if (!todo.length) return;
   setStatus(`正在加载日语词典…（首次约 17MB）`);
@@ -115,6 +119,8 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
   const cache = new Map();
   let pending = [];
   const flush = async () => {
+    // 分析已被新一轮取代（如补回网易云罗马音）：丢弃这批结果，免得旧结果盖掉新状态
+    if (gen !== analysisGen) { pending = []; return; }
     if (!pending.length) return;
     const batch = pending;
     pending = [];
@@ -127,11 +133,11 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
   for (let i = 0; i < todo.length; i++) {
     if (gen !== analysisGen || state.song !== song) return;
     const ln = todo[i];
-    const key = ln.text + '\u0000' + (ln.ruby || '');
+    const key = ln.text + '\u0000' + (ln.ruby || '') + '\u0000' + (ln.roma || '');
     let words = cache.get(key);
     if (!words) {
       try {
-        words = await analyzeText(ln.text, { ruby: ln.ruby });
+        words = await analyzeText(ln.text, { ruby: ln.ruby, roma: ln.roma });
       } catch {
         words = fallbackWords(ln.text);
       }
@@ -139,10 +145,11 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
     }
     const staleRoMarks = !!ln.roMarks;
     ln.words = JSON.parse(JSON.stringify(words));
+    if (ln.roma) ln.romaVer = ROMA_VER;   // 这次的读音已经按来源罗马音校正过
     if (onlyUnedited || force) ln.romaji = ln.wordsEdited ? ln.romaji : null;
     if (staleRoMarks) ln.roMarks = null; // 重分析后词序号变化，罗马音行标记失效
     renderLineContent(ln);
-    pending.push({ id: ln.id, words: ln.words, ...(staleRoMarks ? { roMarks: null } : {}), ...(onlyUnedited || force ? { romaji: ln.romaji || null } : {}) });
+    pending.push({ id: ln.id, words: ln.words, ...(staleRoMarks ? { roMarks: null } : {}), ...(onlyUnedited || force ? { romaji: ln.romaji || null } : {}), ...(ln.romaVer ? { romaVer: ln.romaVer } : {}) });
     if (pending.length >= 40) await flush();
     if (i % 8 === 7) {
       setStatus(`分词分析 ${i + 1}/${todo.length}`);
@@ -152,6 +159,54 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
   await flush();
   if (gen === analysisGen) setStatus(`已就绪 · ${song.lines.length} 行`);
   syncHighlight();
+}
+
+// ---------------------------------------------------------------- 网易云罗马音（来源读音）
+/**
+ * 旧版本从网易云导入 / 绑定的歌没有保存罗马音：打开时按来源 ID 补取一次，按原文匹配写到各行（roma），
+ * 再重新分析。结果记在 song.romaSynced，不重复请求；网络失败不记，下次打开再试。返回补上的行数。
+ */
+export async function backfillNeteaseRoma(song = state.song) {
+  if (isWordMarks() || !song?.lines?.length) return 0;
+  const src = song.source === 'netease' ? song : (song.lyricSource?.source === 'netease' ? song.lyricSource : null);
+  if (!src?.sourceId || song.romaSynced) return 0;
+  const done = () => { song.romaSynced = true; api.patchSong(song.id, { romaSynced: true }).catch(() => {}); };
+  if (!song.lines.some(ln => !ln.wordsEdited && !ln.roma)) { done(); return 0; }
+  let data;
+  try {
+    data = await api.online.neteaseLyric(src.sourceId);
+  } catch (e) {
+    console.warn('[roma]', e.message);
+    return 0;
+  }
+  if (state.song !== song) return 0;
+  done();
+  // 同一首歌里原文相同的行（副歌）共用罗马音
+  const byText = new Map();
+  for (const l of data.lines || []) {
+    const roma = typeof l.romaji === 'string' ? l.romaji.trim() : '';
+    const key = normText(l.text || '');
+    if (roma && key && !byText.has(key)) byText.set(key, roma);
+  }
+  const patches = [];
+  for (const ln of song.lines) {
+    const roma = byText.get(normText(ln.text));
+    if (ln.wordsEdited || !roma || roma === ln.roma) continue;
+    patches.push({ id: ln.id, roma, words: null, romaVer: 0 });
+    ln.roma = roma;
+    ln.words = null;
+    ln.romaVer = 0;
+  }
+  if (patches.length) {
+    analysisGen++;   // 作废正在进行的分析，免得旧结果盖掉新状态
+    await api.patchLines(song.id, patches, { record: false });
+    analyzeSong();
+  }
+  return patches.length;
+}
+
+function maybeAutoRoma(song) {
+  backfillNeteaseRoma(song).catch(e => console.warn('[roma]', e.message));
 }
 
 // ---------------------------------------------------------------- Marumaru 注音 + 中文
@@ -226,7 +281,7 @@ const median = (arr) => {
 export function matchTiming(song, ext) {
   const items = ext
     .filter(e => e.words?.length)
-    .map(e => ({ key: normText(e.text || e.words.map(w => w.text).join('')), t: e.words[0].starttime / 1000, words: e.words, zh: e.zh || '' }))
+    .map(e => ({ key: normText(e.text || e.words.map(w => w.text).join('')), t: e.words[0].starttime / 1000, words: e.words, zh: e.zh || '', roma: e.roma || '' }))
     .filter(e => e.key)
     .sort((a, b) => a.t - b.t);
   if (!items.length) return null;
@@ -238,7 +293,7 @@ export function matchTiming(song, ext) {
     for (const e of items) {
       if (e.key !== key) continue;
       const d = e.t - ln.time;
-      if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { words: e.words, zh: e.zh }; }
+      if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { words: e.words, zh: e.zh, roma: e.roma || '' }; }
     }
     if (!best) {
       // 一行 LRC 可能对应外部数据里相邻的几行（或反之被拆开）：在时间附近找能拼出整行的连续片段
@@ -293,7 +348,7 @@ export async function fetchWordTiming(song = state.song, { quiet = false } = {})
     for (const c of rankCandidates(res.results || [], song).slice(0, 3)) {
       const data = await api.online.neteaseLyric(c.id);
       const ext = (data.lines || []).filter(l => l.wordTiming?.length)
-        .map(l => ({ text: l.text, words: l.wordTiming, zh: l.zh || '' }));
+        .map(l => ({ text: l.text, words: l.wordTiming, zh: l.zh || '', roma: l.romaji || '' }));
       if (ext.length < 3) { notes.push(`网易云「${c.title}」无逐字数据`); continue; }
       const m = matchTiming(song, ext);
       if (m?.rejected) { notes.push(`网易云「${c.title}」时间相差 ${m.median.toFixed(1)}s，疑似不同版本`); continue; }
@@ -328,13 +383,25 @@ export async function fetchWordTiming(song = state.song, { quiet = false } = {})
     return null;
   }
   const patches = [];
+  let romaLines = 0;
   for (const p of best.pairs) {
     const patch = { id: p.ln.id, wordTiming: p.words };
     p.ln.wordTiming = p.words;
     if (!p.ln.zh && p.zh) { patch.zh = p.zh; p.ln.zh = p.zh; renderLineContent(p.ln); }
+    // 网易云同时给了这一句的罗马音：存到行上，分析时用它校正读音（手动编辑过分词的行不动）
+    if (!isWordMarks() && !p.ln.wordsEdited && p.roma && p.roma !== p.ln.roma) {
+      patch.roma = p.roma;
+      patch.words = null;
+      patch.romaVer = 0;
+      p.ln.roma = p.roma;
+      p.ln.words = null;
+      p.ln.romaVer = 0;
+      romaLines++;
+    }
     patches.push(patch);
   }
   await api.patchLines(song.id, patches, { record: false });
+  if (romaLines) { analysisGen++; analyzeSong(); }
   const coarse = best.pairs.filter(p => isCoarseTiming(p.words)).length;
   song.syncInfo = { status: 'ok', source: best.source, matched: best.matched, total: best.total,
     median: Math.round(best.median * 100) / 100, coarse, at: Date.now() / 1000 };

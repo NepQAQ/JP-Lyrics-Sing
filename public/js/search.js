@@ -153,6 +153,8 @@ async function loadNetease(item) {
     text: l.text || '',
     zh: l.zh || '',
     wordTiming: Array.isArray(l.wordTiming) && l.wordTiming.length ? l.wordTiming : null,
+    // 网易云自带的逐假名罗马音（po kke no ta ka ra mo no）：分析时用它校正读音、给数字补读法
+    roma: typeof l.romaji === 'string' && l.romaji.trim() ? l.romaji.trim() : null,
   })).filter(l => Number.isFinite(l.time) && l.text);
   if (!lines.length) { toast('该结果没有可用歌词', { error: true }); return; }
   const song = await commitLyrics({

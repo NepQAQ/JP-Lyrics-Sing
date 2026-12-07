@@ -51,8 +51,8 @@ const DEFAULT_SETTINGS = {
   vocabNotes: {},           // 单词本笔记（按词面：{meaning, source, note, starred}；随设置云同步）
 };
 
-const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual']);
-const LINE_FIELDS = new Set(['time', 'end', 'text', 'zh', 'words', 'wordsEdited', 'romaji', 'ruby', 'wordTiming', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']);
+const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual', 'romaSynced']);
+const LINE_FIELDS = new Set(['time', 'end', 'text', 'zh', 'words', 'wordsEdited', 'romaji', 'ruby', 'roma', 'romaVer', 'wordTiming', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']);
 
 const EXT_MIME = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', mp4: 'audio/mp4', aac: 'audio/aac',
@@ -909,7 +909,7 @@ async function replaceLyrics(id, payload) {
           ln.id = old.id;
           usedIds.add(old.id);
         }
-        for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']) {
+        for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'roma', 'romaVer', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']) {
           const empty = (v) => v == null || v === false || v === '';
           if (empty(ln[k]) && !empty(old[k])) ln[k] = deepClone(old[k]);
         }

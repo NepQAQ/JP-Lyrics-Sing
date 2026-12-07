@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { renderLineContent } from './render.js';
 import { isEnglish } from './english.js';
 import { chatEndpoint, parseAiJson } from './ai-review.js';
+import { loadConfig as loadAiConfig, saveConfig as saveAiConfig } from './ai.js';
 import { IMAGE_MARKS_PROMPT, extractImageSuggestions, imageMarkPatches } from './image-marks.js';
 
 const CONFIG = 'jls-image-ai-config';
@@ -14,6 +15,9 @@ const MAX_SLICES = 20;
 let current = null;
 let controller = null;
 let busy = false;
+let keyBoundBase = '';
+
+const sameBase = (a, b) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '');
 
 function status(message, error = false) {
   $('#im-status').textContent = message;
@@ -37,9 +41,14 @@ function config() {
 
 function saveConfig(cfg) {
   localStorage.setItem(CONFIG, JSON.stringify({ base: cfg.base, model: cfg.model, remember: cfg.remember }));
+  const ai = loadAiConfig();
   localStorage.removeItem(KEY);
   sessionStorage.removeItem(KEY);
-  (cfg.remember ? localStorage : sessionStorage).setItem(KEY, cfg.key);
+  if (sameBase(cfg.base, ai.baseUrl)) {
+    saveAiConfig({ ...ai, apiKey: cfg.key, remember: cfg.remember });
+  } else {
+    (cfg.remember ? localStorage : sessionStorage).setItem(KEY, cfg.key);
+  }
 }
 
 function throwIfCancelled(signal) {
@@ -200,10 +209,16 @@ export function openImageMarks() {
   if (!isEnglish()) return toast('请先切换到英语模式');
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(CONFIG) || '{}'); } catch (error) { console.warn('无法读取视觉模型设置', error); }
-  $('#im-base').value = saved.base || '';
-  $('#im-model').value = saved.model || '';
-  $('#im-remember').checked = saved.remember === true;
-  $('#im-key').value = (saved.remember ? localStorage : sessionStorage).getItem(KEY) || '';
+  const ai = loadAiConfig();
+  const base = saved.base || ai.baseUrl;
+  const shared = sameBase(base, ai.baseUrl);
+  const oldKey = (saved.remember ? localStorage : sessionStorage).getItem(KEY) || '';
+  const key = shared ? (ai.apiKey || oldKey) : oldKey;
+  $('#im-base').value = base;
+  $('#im-model').value = saved.model || ai.model;
+  $('#im-remember').checked = shared && ai.apiKey ? ai.remember : (saved.remember === true || (!saved.base && ai.remember));
+  $('#im-key').value = key;
+  keyBoundBase = key ? base : '';
   if (current?.song !== state.song) current = null;
   render();
   status('');
@@ -211,6 +226,12 @@ export function openImageMarks() {
 }
 
 export function initImageMarks() {
+  $('#im-base').addEventListener('input', () => {
+    if (keyBoundBase && !sameBase($('#im-base').value, keyBoundBase)) {
+      $('#im-key').value = '';
+      keyBoundBase = '';
+    }
+  });
   $('#im-run').addEventListener('click', run);
   $('#im-apply').addEventListener('click', apply);
   $('#im-stop').addEventListener('click', () => controller?.abort());

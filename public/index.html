@@ -521,7 +521,7 @@
   <div class="dlg-head"><h3 id="im-h">AI 从图片导入英语标记</h3><button id="im-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
   <div class="dlg-body">
     <p class="muted small">上传含英文歌词及标记的图片，识别划掉的字母和与下一词的连音；与当前歌曲的歌词完整匹配后供你逐项确认。已有标记不会删除，可在修改历史中撤销。</p>
-    <p class="muted small">长图将自动分段。图片会发送到你填写的视觉模型服务，可能产生费用；歌词和 API Key 不会发送到其他地址。仅支持允许浏览器跨域、兼容 OpenAI 图片输入及 JSON 输出的服务。</p>
+    <p class="muted small">默认使用 AI 校对的接口和模型；相同接口共用密钥，修改接口地址会清空已填密钥。请确认模型支持图片、JSON 输出与浏览器跨域。长图自动分段，图片会发送到所选服务，可能产生费用。</p>
     <label class="field"><span>歌词标注图片（PNG / JPEG / WebP，最大 20 MB）</span><input id="im-file" class="input" type="file" accept="image/png,image/jpeg,image/webp" /></label>
     <div class="form-grid">
       <label class="field"><span>视觉模型接口地址</span><input id="im-base" class="input" placeholder="https://服务地址/v1" spellcheck="false" /></label>

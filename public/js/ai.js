@@ -14,7 +14,7 @@ const KEY_KEY = 'jls-ai-key';
 const TIMEOUT_MS = 90_000;
 const DEFAULTS = { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', remember: false };
 
-function loadConfig() {
+export function loadConfig() {
   let cfg = {};
   try { cfg = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}') || {}; } catch { /* ignore */ }
   const c = { ...DEFAULTS, ...cfg };
@@ -22,7 +22,7 @@ function loadConfig() {
   return c;
 }
 
-function saveConfig({ baseUrl, model, apiKey, remember }) {
+export function saveConfig({ baseUrl, model, apiKey, remember }) {
   localStorage.setItem(CONFIG_KEY, JSON.stringify({ baseUrl, model, remember: !!remember }));
   localStorage.removeItem(KEY_KEY);
   sessionStorage.removeItem(KEY_KEY);

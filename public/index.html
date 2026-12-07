@@ -174,6 +174,7 @@
   <button type="button" data-cmd="ktv-sync">KTV 音频识别对齐</button>
   <button type="button" data-cmd="marumaru">Marumaru 补充注音 / 中文</button>
   <button type="button" data-cmd="ai-review">AI 校对读音 / 罗马音</button>
+  <button type="button" data-cmd="image-marks">AI 从图片导入英语标记</button>
   <button type="button" data-cmd="translate">机器翻译补全中文</button>
   <button type="button" data-cmd="reanalyze">重新分析未编辑的行</button>
   <div class="menu-sep"></div>
@@ -513,6 +514,29 @@
   <div class="dlg-foot">
     <button id="ktv-stop" class="btn ghost" type="button" hidden>停止</button>
     <button id="ktv-start" class="btn primary" type="button">开始识别</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-image-marks" class="dlg wide" aria-labelledby="im-h">
+  <div class="dlg-head"><h3 id="im-h">AI 从图片导入英语标记</h3><button id="im-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <p class="muted small">上传含英文歌词及标记的图片，识别划掉的字母和与下一词的连音；与当前歌曲的歌词完整匹配后供你逐项确认。已有标记不会删除，可在修改历史中撤销。</p>
+    <p class="muted small">长图将自动分段。图片会发送到你填写的视觉模型服务，可能产生费用；歌词和 API Key 不会发送到其他地址。仅支持允许浏览器跨域、兼容 OpenAI 图片输入及 JSON 输出的服务。</p>
+    <label class="field"><span>歌词标注图片（PNG / JPEG / WebP，最大 20 MB）</span><input id="im-file" class="input" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+    <div class="form-grid">
+      <label class="field"><span>视觉模型接口地址</span><input id="im-base" class="input" placeholder="https://服务地址/v1" spellcheck="false" /></label>
+      <label class="field"><span>支持图片输入的模型</span><input id="im-model" class="input" placeholder="填写视觉模型名称" spellcheck="false" /></label>
+    </div>
+    <label class="field"><span>API Key</span><input id="im-key" class="input" type="password" autocomplete="off" spellcheck="false" /></label>
+    <label class="chk"><input id="im-remember" type="checkbox" /> 在本机记住 API Key（不勾选仅保存在当前浏览器会话）</label>
+    <div id="im-status" class="small" role="status" aria-live="polite"></div>
+    <div id="im-list" class="ai-list"></div>
+  </div>
+  <div class="dlg-foot">
+    <button id="im-stop" class="btn ghost" type="button" hidden>停止</button>
+    <span class="grow"></span>
+    <button id="im-run" class="btn" type="button">开始识别</button>
+    <button id="im-apply" class="btn primary" type="button" disabled>应用选中标记</button>
   </div>
 </dialog>
 

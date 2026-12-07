@@ -811,7 +811,9 @@ function lineSummary(before, after) {
     const aw = (after.words || []).map((w) => w.t ?? '').join('\u0001');
     parts.push(bw === aw ? '读音/标记' : '分词');
   }
-  if (wmSig(before) !== wmSig(after)) parts.push('注音/标记');
+  if (wmSig(before) !== wmSig(after)
+    || marksSig(before.enMarks) !== marksSig(after.enMarks)
+    || marksSig(before.koMarks) !== marksSig(after.koMarks)) parts.push('注音/标记');
   if (marksSig(before.roMarks) !== marksSig(after.roMarks)
     || marksSig(before.koRoMarks) !== marksSig(after.koRoMarks)) parts.push('读音标记');
   if (before.romaji !== after.romaji) parts.push('罗马音');

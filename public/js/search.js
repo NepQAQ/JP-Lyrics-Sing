@@ -3,6 +3,7 @@ import { $, $$, h, escapeHTML, toast, bus, setStatus } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { openSong, autoEnrich, marumaruCandidates, applyMarumaru } from './song.js';
+import { parseMarumaruLink } from './mmaru-index.js';
 
 let reqId = 0;
 
@@ -183,6 +184,35 @@ async function loadLrclib(item) {
 }
 
 // ---------------------------------------------------------------- Marumaru 候选（手动）
+/** 空候选 / 搜索失败时的兜底：提示 + 粘贴 Marumaru 歌词页链接（完整 URL / play-xxx / 纯 id 均可） */
+function mmPasteBlock(dlg, message, { error = false } = {}) {
+  const box = h('div', { class: 'pad' });
+  box.append(h('div', { class: error ? 'error' : 'muted', text: message }));
+  const input = h('input', {
+    class: 'input', type: 'text', autocomplete: 'off',
+    placeholder: '粘贴 play-xxx 链接（或纯 id），如 japanese-song/play-evr846xdnm',
+  });
+  const btn = h('button', { class: 'btn', type: 'submit', text: '载入' });
+  box.append(h('form', {
+    class: 'form-row',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const parsed = parseMarumaruLink(input.value);
+      if (!parsed) { toast('无法识别 Marumaru 链接：请粘贴 japanese-song/play-xxx 页面地址或纯 id', { error: true }); return; }
+      btn.disabled = true;
+      try {
+        await applyMarumaru({ url: parsed.url, title: 'Marumaru 链接', artist: '' });
+        dlg.close();
+      } catch (err) {
+        toast('Marumaru 失败：' + err.message, { error: true });
+      } finally {
+        btn.disabled = false;
+      }
+    },
+  }, input, btn));
+  return box;
+}
+
 export async function openMarumaru() {
   if (!state.song) return;
   const dlg = $('#dlg-marumaru');
@@ -191,7 +221,10 @@ export async function openMarumaru() {
   dlg.showModal();
   try {
     const cands = await marumaruCandidates();
-    if (!cands.length) { list.replaceChildren(h('div', { class: 'muted pad', text: '没有找到候选。可先在「歌曲信息」中修正歌名/歌手再试。' })); return; }
+    if (!cands.length) {
+      list.replaceChildren(mmPasteBlock(dlg, '没有找到候选。可先在「歌曲信息」中修正歌名/歌手，或直接粘贴 Marumaru 链接。'));
+      return;
+    }
     list.replaceChildren(...cands.map(c => resultItem({
       title: c.title, meta: c.artist || '', badge: 'Marumaru',
       onClick: async () => {
@@ -199,7 +232,7 @@ export async function openMarumaru() {
       },
     })));
   } catch (e) {
-    list.replaceChildren(h('div', { class: 'error pad', text: 'Marumaru 搜索失败：' + e.message }));
+    list.replaceChildren(mmPasteBlock(dlg, 'Marumaru 搜索失败：' + e.message, { error: true }));
   }
 }
 

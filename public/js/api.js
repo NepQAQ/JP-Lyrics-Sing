@@ -7,6 +7,7 @@ import { cleanLine } from './state.js';
 import { sleep, downloadText, bus } from './util.js';
 import { buildVocab } from './vocab-core.js';
 import { detectLyricLang } from './langdetect.js';
+import { searchIndex, buildResultUrl } from './mmaru-index.js';
 
 // =============================================================== 常量
 const SETTINGS_KEY = 'jls-settings';
@@ -1188,7 +1189,60 @@ async function lrclibSearch(q) {
 
 // marumaru 的 search-all 把整个关键词当一个词处理，「歌名 歌手」组合查询必然落空，
 // 所以只按歌名搜，无结果时再用歌手名兜底
+//
+// 上游站内搜索已改为 Google CSE 宿主页（服务端搜索永远 0 结果），因此先走本地
+// 离线索引 /data/marumaru-index.json 做模糊匹配；worker 的旧搜索路径保留作兜底，
+// 上游若恢复可用即自然生效。
+const MMARU_INDEX_LS_KEY = 'mmaru.index.v1';
+const MMARU_INDEX_TTL = 7 * 24 * 3600 * 1000;   // 7 天
+let mmaruIndexCache = null;                     // 解析后的索引（内存只解析一次）
+let mmaruIndexPromise = null;
+
+async function loadMarumaruIndex() {
+  if (mmaruIndexCache) return mmaruIndexCache;
+  if (mmaruIndexPromise) return mmaruIndexPromise;
+  mmaruIndexPromise = (async () => {
+    // localStorage 缓存 raw 文本（7 天 TTL），命中免网络
+    try {
+      const cell = JSON.parse(localStorage.getItem(MMARU_INDEX_LS_KEY) || 'null');
+      if (typeof cell?.text === 'string' && Date.now() - (cell.fetched || 0) < MMARU_INDEX_TTL) {
+        const idx = JSON.parse(cell.text);
+        if (Number(idx?.v) === 1 && Array.isArray(idx.songs)) {
+          mmaruIndexCache = idx;
+          return idx;
+        }
+      }
+    } catch (e) { console.debug('marumaru 索引 localStorage 缓存不可用', e); }
+    // 网络加载（强缓存优先：索引随站点发布，内容随部署更新）
+    const res = await fetch('/data/marumaru-index.json', { cache: 'force-cache' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    const idx = JSON.parse(text);
+    if (Number(idx?.v) !== 1 || !Array.isArray(idx.songs)) throw new Error('索引格式不正确');
+    mmaruIndexCache = idx;
+    try { localStorage.setItem(MMARU_INDEX_LS_KEY, JSON.stringify({ fetched: Date.now(), text })); }
+    catch (e) { console.debug('marumaru 索引写入 localStorage 失败（可能超出配额）', e); }
+    return idx;
+  })().catch((e) => {
+    mmaruIndexPromise = null;   // 失败不固化，下次可重试；索引不可用时回落 worker 搜索
+    console.debug('marumaru 离线索引加载失败，回落 worker 搜索', e);
+    return null;
+  });
+  return mmaruIndexPromise;
+}
+
 async function marumaruSearch(title, artist = '') {
+  // 1) 本地离线索引优先（含宽松二次匹配），命中即返回与 worker 相同的结果形状
+  try {
+    const idx = await loadMarumaruIndex();
+    if (idx) {
+      const items = searchIndex(idx, title, artist, 10)
+        .map((r) => ({ url: buildResultUrl(r.id), title: r.title, artist: r.artist }))
+        .filter((r) => r.url);
+      if (items.length) return { results: items };
+    }
+  } catch (e) { console.debug('marumaru 本地索引匹配失败，回落 worker 搜索', e); }
+  // 2) 兜底：原有 worker 抓取搜索（上游恢复后自然生效）
   const queries = [...new Set([String(title || '').trim(), String(artist || '').trim()])].filter(Boolean);
   for (const q of queries) {
     // 关键词走路径式并附时间戳（与网易云搜索同一套防移动缓存串结果的策略）；

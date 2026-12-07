@@ -5,6 +5,7 @@
 //   m = { hl: 'y'|'g'|'b'|'p'|'o', box: true, note: '备注', tone: 1..4, link: true(与下一个词连读), brk: true(词后停顿) }
 // 约束：words.map(w => w.t).join('') === line.text （编辑器依赖它做字符级切分）
 import { toHiragana, kanaToRomaji, wordKanaToRomaji, RE_KANA_ONLY, RE_PUNCT, hasKanji } from './kana.js';
+import { escapeHTML, normText } from './util.js';
 
 // 歌词原文里的简体字（见 / 梦 / 运…）→ 日本汉字：只用于分词，词面仍保留原文
 import { normalizeKanji } from './kanji-normalize.js';
@@ -256,6 +257,52 @@ export function parseRubyHTML(html) {
 export function rubyPlainText(html) {
   const segs = parseRubyHTML(html);
   return segs ? segs.map(s => s.b).join('').trim() : '';
+}
+
+/** 将来源注音对齐到当前歌词原文；不完整的 ruby 块留给分词器处理。 */
+export function normRubyText(text) {
+  return normText(text).replace(/、/g, '');
+}
+
+export function alignRubyToText(text, segs) {
+  const target = String(text || '');
+  const key = normRubyText(target);
+  const sourceKey = normRubyText(segs.map(s => s.b).join(''));
+  if (!key || !sourceKey) return null;
+  const start = sourceKey.indexOf(key);
+  if (start < 0 || (start > 0 || key.length !== sourceKey.length) &&
+      (key.length < 4 || sourceKey.indexOf(key, start + 1) !== -1)) return null;
+
+  const positions = [];
+  let offset = 0;
+  for (const char of target) {
+    const normalized = normRubyText(char);
+    if (normalized.length > 1) return null;
+    if (normalized) positions.push({ start: offset, end: offset + char.length });
+    offset += char.length;
+  }
+  if (positions.length !== key.length) return null;
+
+  let sourcePos = 0;
+  let targetPos = 0;
+  let html = '';
+  let hasRuby = false;
+  for (const seg of segs) {
+    const length = normRubyText(seg.b).length;
+    const a = sourcePos - start;
+    const b = a + length;
+    sourcePos += length;
+    if (!seg.rt || !length || a < 0 || b > positions.length) continue;
+    const from = positions[a].start;
+    const to = positions[b - 1].end;
+    if (target.slice(from, to) !== seg.b) continue;
+    html += escapeHTML(target.slice(targetPos, from));
+    html += `<ruby><rb>${escapeHTML(seg.b)}</rb><rt>${escapeHTML(seg.rt)}</rt></ruby>`;
+    targetPos = to;
+    hasRuby = true;
+  }
+  html += escapeHTML(target.slice(targetPos));
+  return { html, hasRuby, exact: key.length === sourceKey.length };
 }
 
 /** 用外部注音给一个词范围 [a,b) 推读音；注音块跨越词边界时返回 null */

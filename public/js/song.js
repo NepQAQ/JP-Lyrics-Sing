@@ -3,7 +3,7 @@ import { $, toast, bus, setStatus, sleep, normText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderSong, renderLineContent, rerenderAllLines, applyDisplayClasses } from './render.js';
-import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, rubyPlainText } from './analyzer.js';
+import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, parseRubyHTML, normRubyText, alignRubyToText } from './analyzer.js';
 import { ROMA_VER } from './source-roma.js';
 import { loadSongAudio, lyricTime, seekLyric, syncHighlight } from './player.js';
 import { isCoarseTiming } from './timing.js';
@@ -222,33 +222,54 @@ export async function applyMarumaru(item, { quiet = false } = {}) {
   if (!song) return 0;
   const data = await api.online.marumaruLyric(item.url);
   if (state.song !== song) return 0;
+  const sourceLines = [];
   const byText = new Map();
   for (const raw of data.lines || []) {
-    const text = rubyPlainText(raw.ja || '');
-    const key = normText(text);
-    if (key && !byText.has(key)) byText.set(key, { ruby: raw.ja || '', text, zh: String(raw.zh || '').trim() });
+    const segs = parseRubyHTML(raw.ja || '');
+    if (!segs) continue;
+    const text = segs.map(s => s.b).join('').trim();
+    const key = normRubyText(text);
+    if (!key) continue;
+    const line = { ruby: raw.ja || '', text, segs, zh: String(raw.zh || '').trim() };
+    sourceLines.push(line);
+    if (!byText.has(key)) byText.set(key, line);
   }
+  if (!sourceLines.length) throw new Error('Marumaru 页面没有可用歌词');
   if (!song.lines.length) {
     // 当前没有歌词：直接用 Marumaru 歌词（无时间轴）
-    const lines = [...byText.values()].map((v, i) => ({ time: i * 4, text: v.text, zh: v.zh, ruby: v.ruby }));
+    const lines = sourceLines.map((v, i) => ({ time: i * 4, text: v.text, zh: v.zh, ruby: v.ruby }));
     await api.replaceLyrics(song.id, { lines, timeline: 'synthetic', keepEdits: false, note: 'Marumaru 歌词', source: 'marumaru', sourceId: item.url });
     bus.emit('song:reload', {});
     return lines.length;
   }
   const patches = [];
+  let matched = 0;
   for (const ln of song.lines) {
-    const hit = byText.get(normText(ln.text));
-    if (!hit) continue;
+    const exact = byText.get(normRubyText(ln.text));
+    const candidates = exact ? [exact] : sourceLines;
+    const hits = candidates.map(line => ({ line, aligned: alignRubyToText(ln.text, line.segs) }))
+      .filter(hit => hit.aligned);
+    if (!hits.length || hits.some(hit => hit.aligned.html !== hits[0].aligned.html)) continue;
+    const { line: hit, aligned } = hits[0];
+    matched++;
     const p = { id: ln.id };
-    if (!ln.wordsEdited && hit.ruby && hit.ruby !== ln.ruby) { p.ruby = hit.ruby; p.words = null; ln.ruby = hit.ruby; ln.words = null; }
-    if (!ln.zh && hit.zh) { p.zh = hit.zh; ln.zh = hit.zh; }
-    if (Object.keys(p).length > 1) { patches.push(p); renderLineContent(ln); }
+    if (!ln.wordsEdited && aligned.hasRuby && aligned.html !== ln.ruby) { p.ruby = aligned.html; p.words = null; }
+    if (aligned.exact && !ln.zh && hit.zh) p.zh = hit.zh;
+    if (Object.keys(p).length > 1) patches.push(p);
   }
   if (patches.length) {
+    analysisGen++;
     await api.patchLines(song.id, patches, { record: false });
-    analyzeSong();
+    if (state.song === song) {
+      const byId = new Map(song.lines.map(ln => [ln.id, ln]));
+      for (const patch of patches) {
+        const ln = byId.get(patch.id);
+        if (ln) { Object.assign(ln, patch); renderLineContent(ln); }
+      }
+      analyzeSong();
+    }
   }
-  if (!quiet) toast(patches.length ? `Marumaru：已补充 ${patches.length} 行注音/中文` : 'Marumaru：没有可匹配的行');
+  if (!quiet) toast(patches.length ? `Marumaru：已补充 ${patches.length} 行注音/中文` : matched ? 'Marumaru：已匹配歌词，无需更新或已手动编辑' : 'Marumaru：没有可匹配的行');
   return patches.length;
 }
 

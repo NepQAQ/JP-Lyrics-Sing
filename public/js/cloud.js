@@ -76,14 +76,23 @@ export function mergeDictionary(localDict, remoteDict) {
 }
 
 /**
- * 配置合并：云端值覆盖本地同名键（登录拉取语义）。
+ * 配置合并：普通设置由云端覆盖；词库按 ID 合并，词条笔记按更新时间合并。
  * cloudSync 是设备级开关，不参与云端合并。
  */
 export function mergeConfig(localConfig, remoteConfig) {
   const out = { ...(localConfig || {}) };
   for (const [k, v] of Object.entries(remoteConfig || {})) {
     if (k === 'cloudSync') continue;
-    out[k] = v;
+    if (k === 'vocabCollections') {
+      out[k] = [...new Map([...(out[k] || []), ...(v || [])].map(c => [c.id, c])).values()];
+    } else if (k === 'vocabNotes') {
+      const notes = { ...(out[k] || {}) };
+      for (const [surface, note] of Object.entries(v || {})) {
+        if (!note || typeof note !== 'object') continue;
+        if ((Number(note.updatedAt) || 0) >= (Number(notes[surface]?.updatedAt) || 0)) notes[surface] = note;
+      }
+      out[k] = notes;
+    } else out[k] = v;
   }
   return out;
 }

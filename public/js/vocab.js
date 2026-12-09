@@ -13,12 +13,15 @@ import { highlightForm, jumpToLine } from './line-jump.js';
 import { loadConfig, openAiSettings } from './ai.js';
 import { requestWordMeaning } from './ai-client.js';
 import { canFillMeaning, meaningTargets, sourceLabel } from './ai-word-core.js';
+import { filterVocabScope } from './vocab-core.js';
+import { syncVocabScopes, openWordCollections, openNewCollection } from './vocab-lists.js';
 
 const AI_CONCURRENCY = 3;
 
 const vs = {
   entries: [],
-  scope: 'song',          // song | all | starred
+  scope: 'song',
+  loadId: 0,
   loading: false,
   translating: false,
   autoTried: new Set(),   // 本次会话已自动翻译过的歌曲
@@ -31,19 +34,23 @@ function scopeSongId() {
 
 export async function openVocab() {
   if (vs.scope === 'song' && !state.song) vs.scope = 'all';
+  await syncVocabScopes();
   $('#vb-scope').value = vs.scope;
   await loadVocab();
 }
 
 async function loadVocab() {
+  const loadId = ++vs.loadId;
   const sid = scopeSongId();
   if (!sid) { renderVocab(); return; }
   vs.loading = true;
   $('#vb-list').replaceChildren(h('div', { class: 'muted pad', text: '正在整理单词…' }));
   try {
     const res = await api.vocab(sid);
+    if (loadId !== vs.loadId) return;
     vs.entries = res.entries || [];
   } catch (e) {
+    if (loadId !== vs.loadId) return;
     $('#vb-list').replaceChildren(h('div', { class: 'error pad', text: '加载失败：' + e.message }));
     vs.loading = false;
     return;
@@ -52,11 +59,13 @@ async function loadVocab() {
   // 原形（辞书形）由浏览器端分词器补充
   try {
     await ensureTokenizer();
+    if (loadId !== vs.loadId) return;
     for (const e of vs.entries) {
       const b = baseFormOf(e.t);
       if (b) { e.base = b.base; e.baseKana = b.baseKana; }
     }
   } catch {}
+  if (loadId !== vs.loadId) return;
   renderVocab();
   // 当前歌曲第一次打开单词本：自动补全缺失的释义
   if (vs.scope === 'song' && sid && !vs.autoTried.has(sid)) {
@@ -68,8 +77,7 @@ async function loadVocab() {
 
 function filtered() {
   const q = $('#vb-filter').value.trim().toLowerCase();
-  let list = vs.entries;
-  if (vs.scope === 'starred') list = list.filter(e => e.starred);
+  let list = filterVocabScope(vs.entries, vs.scope);
   if (q) {
     const qh = toHiragana(q);
     list = list.filter(e => [e.t, e.k, toHiragana(e.k), e.r, e.base, e.meaning, ...(e.forms || [])]
@@ -91,11 +99,13 @@ function renderVocab() {
     return;
   }
   const list = filtered();
-  const missing = vs.entries.filter(e => !e.meaning).length;
+  const missing = list.filter(e => !e.meaning).length;
   $('#vb-count').textContent = `${list.length} 个单词` + (missing ? ` · ${missing} 个缺释义` : '');
   $('#vb-translate').disabled = vs.translating || !missing;
   if (!list.length) {
-    box.replaceChildren(h('div', { class: 'muted pad', text: vs.entries.length ? '没有匹配的单词' : '这首歌还没有可整理的单词（歌词分析完成后会自动出现）' }));
+    box.replaceChildren(h('div', { class: 'muted pad', text: vs.scope === 'mistakes' ? '错题本为空，在练习中点击「记不住」即可加入。'
+      : vs.scope.startsWith('collection:') || vs.scope === 'starred' ? '没有匹配的单词。可切换到全部歌曲，点击 ☆ 收藏并选择词库。'
+      : vs.entries.length ? '没有匹配的单词' : '这首歌还没有可整理的单词（歌词分析完成后会自动出现）' }));
     return;
   }
   box.replaceChildren(...list.map(entryRow));
@@ -104,12 +114,13 @@ function renderVocab() {
 function entryRow(e) {
   const script = state.settings.kanaScript || 'hiragana';
   const row = h('div', { class: 'vb-row', dataset: { t: e.t } });
-  const star = h('button', { type: 'button', class: `vb-star${e.starred ? ' on' : ''}`, title: e.starred ? '取消收藏' : '收藏', text: e.starred ? '★' : '☆' });
-  star.addEventListener('click', async () => {
-    e.starred = !e.starred;
-    await saveNote(e, { starred: e.starred });
-    if (vs.scope === 'starred') renderVocab(); else row.replaceWith(entryRow(e));
-  });
+  const chooseCollection = () => openWordCollections(e).catch(err => toast(err.message, { error: true }));
+  const star = h('button', { type: 'button', class: `vb-star${e.starred ? ' on' : ''}`,
+    title: '收藏 / 选择词库', 'aria-label': `收藏 / 选择词库：${e.t}`, text: e.starred ? '★' : '☆' });
+  star.addEventListener('click', chooseCollection);
+  const word = h('button', { type: 'button', class: 'vb-word vb-word-open', lang: 'ja',
+    title: '选择所属词库', html: wordFuriganaHTML(e, script, escapeHTML) });
+  word.addEventListener('click', chooseCollection);
   const say = h('button', { type: 'button', class: 'tool', title: '朗读', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4 4 0 0 1 0 6"/></svg>' });
   say.addEventListener('click', () => speak(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t)));
 
@@ -146,10 +157,11 @@ function entryRow(e) {
   const parts = [
     h('div', { class: 'vb-head' },
       star,
-      h('span', { class: 'vb-word', lang: 'ja', html: wordFuriganaHTML(e, script, escapeHTML) }),
+      word,
       say,
       h('span', { class: 'vb-count muted small', text: `×${e.count}` }),
       e.edited ? h('span', { class: 'badge edit', title: '读音来自你编辑过的歌词', text: '已编辑' }) : null),
+    e.mistake ? h('div', { class: 'muted small', text: `错题本 · 已错 ${e.mistakeCount || 1} 次` }) : null,
     h('div', { class: 'vb-read' },
       h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
       h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
@@ -179,7 +191,7 @@ async function saveNote(e, fields) {
 async function translateMissing({ auto = false } = {}) {
   if (vs.translating) return;
   if (vs.aiRun) { if (!auto) toast('正在用 AI 补全释义，请先停止'); return; }
-  const todo = vs.entries.filter(e => !e.meaning);
+  const todo = filtered().filter(e => !e.meaning);
   if (!todo.length) { if (!auto) toast('所有单词都已有释义'); return; }
   vs.translating = true;
   $('#vb-translate').disabled = true;
@@ -332,8 +344,10 @@ export function initVocab() {
   $('#vb-filter').addEventListener('input', debounce(renderVocab, 150));
   $('#vb-sort').addEventListener('change', renderVocab);
   $('#vb-refresh').addEventListener('click', loadVocab);
+  $('#vb-new-list').addEventListener('click', openNewCollection);
   $('#vb-translate').addEventListener('click', () => translateMissing());
   $('#vb-ai-fill').addEventListener('click', aiFillMissing);
   $('#vb-export').addEventListener('click', exportCsv);
   bus.on('song:opened', () => { if (document.body.dataset.app === 'vocab' && vs.scope === 'song') loadVocab(); });
+  bus.on('vocab:notes-changed', () => { if (document.body.dataset.app === 'vocab') loadVocab(); });
 }

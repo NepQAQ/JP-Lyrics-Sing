@@ -236,7 +236,7 @@
         <span class="pr-spacer"></span>
                 <select id="pr-voice" class="input select pr-voice" aria-label="朗读音色"></select>
         <button id="pr-prev" class="btn ghost" type="button" title="上一题（←）">上一题</button>
-        <button id="pr-next" class="btn ghost" type="button" title="下一题（→ / 空格）">下一题</button>
+        <button id="pr-next" class="btn ghost" type="button" title="下一题（→）">下一题</button>
         <button id="pr-restart" class="btn ghost" type="button" title="重新洗牌，按出现频率重新抽题">重抽</button>
       </div>
       <div class="pr-stage">
@@ -247,6 +247,11 @@
                   </div>
         </div>
         <div id="pr-empty" class="pr-empty muted pad" hidden></div>
+      </div>
+      <div id="pr-review" class="pr-review" hidden>
+        <button id="pr-wrong" class="btn" type="button" title="加入错题本（M）">记不住 · 加入错题本</button>
+        <button id="pr-known" class="btn ghost" type="button">已掌握 · 移出错题本</button>
+        <button id="pr-collect" class="btn ghost" type="button">收藏 / 选择词库</button>
       </div>
       <div id="pr-status" class="status-line"></div>
     </section>
@@ -267,6 +272,7 @@
         <button id="vb-translate" class="btn" type="button" title="用机器翻译补全没有释义的单词（手动填写的不会被覆盖）">机翻释义</button>
         <button id="vb-ai-fill" class="btn ai-btn" type="button" title="用 AI 补全没有释义的单词（已有释义 / 手动释义不会被覆盖）">AI 补全释义</button>
         <button id="vb-refresh" class="btn ghost" type="button" title="重新整理（歌词编辑后会自动跟随）">刷新</button>
+        <button id="vb-new-list" class="btn ghost" type="button">新建词库</button>
         <button id="vb-export" class="btn ghost" type="button">导出 CSV</button>
       </div>
       <div class="vb-meta"><span id="vb-count" class="muted small"></span><span id="vb-status" class="muted small"></span></div>
@@ -725,6 +731,25 @@
   </div>
 </dialog>
 
+<dialog id="dlg-word-lists" class="dlg" aria-labelledby="wl-title">
+  <div class="dlg-head"><h3 id="wl-title">收藏 / 选择词库</h3><button id="wl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <label class="chk"><input id="wl-star" type="checkbox" />收藏（不指定词库也可）</label>
+    <p class="muted small">可加入多个词库；取消收藏和全部词库勾选可移出收藏。已保存的词条随账号云同步。</p>
+    <div id="wl-list" class="wl-list"></div>
+    <p id="wl-empty" class="muted small">暂无自建词库，点击下方按钮新建。</p>
+    <p id="wl-status" class="error small" role="status"></p>
+  </div>
+  <div class="dlg-foot"><button id="wl-new" class="btn ghost" type="button">新建词库</button><button id="wl-save" class="btn primary" type="button">保存</button></div>
+</dialog>
+<dialog id="dlg-new-word-list" class="dlg" aria-labelledby="wl-new-title">
+  <div class="dlg-head"><h3 id="wl-new-title">新建词库</h3><button id="wl-new-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-body">
+    <label class="field"><span>词库名称</span><input id="wl-name" class="input" maxlength="50" placeholder="例如：N2 重点词" /></label>
+    <p id="wl-new-status" class="error small" role="status"></p>
+  </div>
+  <div class="dlg-foot"><button id="wl-create" class="btn primary" type="button">创建</button></div>
+</dialog>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="js/polish.js?v=1" defer></script>

@@ -614,6 +614,7 @@ body.editing .spacer.bottom { height: 60vh; }
 .dlg-body { padding: 4px 18px 14px; overflow-y: auto; display: grid; gap: 12px; }
 .dlg-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border); }
 .dlg-foot .muted { margin-right: auto; }
+.wl-list { display: grid; gap: 12px; margin-top: 16px; overflow-wrap: anywhere; }
 .field { display: grid; gap: 5px; }
 .field > span, .field-label { font-size: 12.5px; font-weight: 600; color: var(--text-2); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -833,6 +834,8 @@ body[data-app="vocab"] .vocab { display: block; }
 .vb-head { display: flex; align-items: center; gap: 6px; }
 .vb-word { font-family: var(--font-jp); font-size: 24px; line-height: 1.6; flex: 1; min-width: 0; }
 .vb-word rt { font-size: .45em; color: var(--muted); }
+.vb-word-open { background: none; border: 0; color: inherit; text-align: left; cursor: pointer; padding: 0; }
+.vb-word-open:hover { color: var(--accent); }
 .vb-star { border: 0; background: none; font-size: 18px; cursor: pointer; color: var(--muted); padding: 0 2px; }
 .vb-star.on { color: #e6a700; }
 .vb-read { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }

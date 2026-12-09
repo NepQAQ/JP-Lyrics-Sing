@@ -112,6 +112,24 @@ test('mergeConfig：空输入安全', () => {
   assert.deepEqual(mergeConfig(null, null), {});
 });
 
+test('mergeConfig：词库按 ID 合并，词条按更新时间合并并保留取消收藏/掌握状态', () => {
+  const local = {
+    vocabCollections: [{ id: 'a', name: 'A' }],
+    vocabNotes: { '風': { mistake: false, starred: false, updatedAt: 200 }, '君': { starred: true } },
+  };
+  const remote = {
+    vocabCollections: [{ id: 'b', name: 'B' }, { id: 'a', name: 'A' }],
+    vocabNotes: { '風': { mistake: true, updatedAt: 100 }, '声': { collectionIds: ['b'], updatedAt: 300 } },
+  };
+  const merged = mergeConfig(local, remote);
+  assert.deepEqual(merged.vocabCollections.map(c => c.id), ['a', 'b']);
+  assert.equal(merged.vocabNotes['風'].mistake, false);
+  assert.equal(merged.vocabNotes['風'].starred, false);
+  assert.equal(merged.vocabNotes['君'].starred, true);
+  assert.deepEqual(merged.vocabNotes['声'].collectionIds, ['b']);
+  assert.equal(mergeConfig(remote, local).vocabNotes['風'].mistake, false);
+});
+
 // ---------------------------------------------------------------- parseJsonSafe
 
 test('parseJsonSafe：合法 JSON 解析、非法/空返回 null', () => {

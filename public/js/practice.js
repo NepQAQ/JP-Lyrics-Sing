@@ -11,6 +11,8 @@ import { loadConfig, openAiSettings } from './ai.js';
 import { requestWordAnalysis, requestWordMeaning } from './ai-client.js';
 import { canFillMeaning, sourceLabel } from './ai-word-core.js';
 import { FLIP_MS, motionDelay, prefersReducedMotion } from './motion.js';
+import { filterVocabScope } from './vocab-core.js';
+import { syncVocabScopes, openWordCollections } from './vocab-lists.js';
 
 const ps = {
   entries: [],
@@ -20,6 +22,8 @@ const ps = {
   idx: -1,
   flipped: false,
   loading: false,
+  saving: false,
+  loadId: 0,
   analysis: new Map(),   // t -> { data } | { error } | { loading: true }
 };
 
@@ -38,22 +42,26 @@ function aiConfigOrGuide() {
 
 export async function openPractice() {
   if (ps.scope === 'song' && !state.song) ps.scope = 'all';
+  await syncVocabScopes();
   $('#pr-scope').value = ps.scope;
   await loadPracticeVocab();
 }
 
 async function loadPracticeVocab() {
-  if (ps.loading) return;
-  const sid = ps.scope === 'song' ? state.song?.id : 'all';
+  const loadId = ++ps.loadId;
+  const scope = ps.scope;
+  cancelNavigation();
+  const sid = scope === 'song' ? state.song?.id : 'all';
+  ps.loading = false;
   if (!sid) { setEmpty('还没有打开歌曲。可以在上方切换到「全部歌曲」。'); return; }
   ps.loading = true;
   setStatus('正在准备题目…');
   try {
     const res = await api.vocab(sid);
-    let entries = res.entries || [];
-    if (ps.scope === 'starred') entries = entries.filter(e => e.starred);
-    ps.entries = entries;
+    if (loadId !== ps.loadId) return;
+    ps.entries = filterVocabScope(res.entries || [], scope);
   } catch (e) {
+    if (loadId !== ps.loadId) return;
     ps.entries = [];
     setStatus('加载失败：' + e.message, { error: true });
     setEmpty('题目加载失败，可稍后点「重抽」再试。');
@@ -65,12 +73,15 @@ async function loadPracticeVocab() {
 }
 
 function restart() {
+  cancelNavigation();
   stopSpeech();
   ps.deck = createDeck(ps.entries);
   ps.history = [];
   ps.idx = -1;
   if (!ps.entries.length) {
-    setEmpty('这个词表里还没有可练习的单词（歌词分析完成后会自动出现）。');
+    setEmpty(ps.scope === 'mistakes' ? '错题本为空。练习时点击「记不住」或按 M 可加入错题。'
+      : ps.scope.startsWith('collection:') || ps.scope === 'starred' ? '这里还没有单词。可在单词本点击 ☆ 收藏并选择词库。'
+      : '这个词表里还没有可练习的单词（歌词分析完成后会自动出现）。');
     setStatus('');
     return;
   }
@@ -81,11 +92,18 @@ function restart() {
 }
 
 function setEmpty(msg) {
+  cancelNavigation();
+  ps.history = [];
+  ps.idx = -1;
+  ps.deck = null;
   const box = $('#pr-empty');
   box.textContent = msg;
   box.hidden = false;
   $('#pr-card').hidden = true;
+  $('#pr-review').hidden = true;
   $('#pr-progress').textContent = '';
+  $('#pr-prev').disabled = true;
+  $('#pr-next').disabled = true;
 }
 
 function setStatus(msg, { error = false } = {}) {
@@ -129,6 +147,32 @@ function prev() {
 
 let swipeLock = false;
 let suppressCardClick = false;
+let navigationTimer = null;
+
+function cancelNavigation() {
+  clearTimeout(navigationTimer);
+  swipeLock = false;
+  $('#pr-card').classList.remove('pr-swipe-left', 'pr-swipe-right', 'pr-slide-in-right', 'pr-slide-in-left');
+}
+
+function navigate(forward) {
+  if (swipeLock || ps.saving || ps.loading || !cur()) return;
+  if (!forward && ps.idx <= 0) return toast('已经是第一题');
+  const ms = motionDelay(300, { setting: state.settings.motion, reduce: prefersReducedMotion() });
+  if (!ms) { forward ? next() : prev(); return; }
+  swipeLock = true;
+  const card = $('#pr-card');
+  card.classList.add(forward ? 'pr-swipe-left' : 'pr-swipe-right');
+  navigationTimer = setTimeout(() => {
+    forward ? next() : prev();
+    card.classList.remove('pr-swipe-left', 'pr-swipe-right');
+    card.classList.add(forward ? 'pr-slide-in-right' : 'pr-slide-in-left');
+    navigationTimer = setTimeout(() => {
+      card.classList.remove('pr-slide-in-right', 'pr-slide-in-left');
+      swipeLock = false;
+    }, ms);
+  }, ms);
+}
 
 function bindCardSwipe() {
   const card = $('#pr-card');
@@ -147,25 +191,12 @@ function bindCardSwipe() {
     if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy)) return;
     suppressCardClick = true;
     setTimeout(() => { suppressCardClick = false; }, 400);
-    const forward = dx < 0;
-    const ms = motionDelay(300, { setting: state.settings.motion, reduce: prefersReducedMotion() });
-    if (!ms) { forward ? next() : prev(); return; }
-    swipeLock = true;
-    card.classList.add(forward ? 'pr-swipe-left' : 'pr-swipe-right');
-    setTimeout(() => {
-      forward ? next() : prev();
-      card.classList.remove('pr-swipe-left', 'pr-swipe-right');
-      card.classList.add(forward ? 'pr-slide-in-right' : 'pr-slide-in-left');
-      setTimeout(() => {
-        card.classList.remove('pr-slide-in-right', 'pr-slide-in-left');
-        swipeLock = false;
-      }, ms);
-    }, ms);
+    navigate(dx < 0);
   }, { passive: true });
 }
 
 function flip() {
-  if (!cur()) return;
+  if (!cur() || swipeLock) return;
   ps.flipped = !ps.flipped;
   render({ animate: true });
 }
@@ -178,6 +209,7 @@ function updateProgress() {
     ? `第 ${ps.idx + 1} 题 · 本轮剩 ${remaining} / ${total} 次`
     : '';
   $('#pr-prev').disabled = ps.idx <= 0;
+  $('#pr-next').disabled = !e;
 }
 
 function render(opts = {}) {
@@ -185,6 +217,10 @@ function render(opts = {}) {
   const front = $('#pr-front');
   const back = $('#pr-back');
   const card = $('#pr-card');
+  $('#pr-review').hidden = !e;
+  $('#pr-wrong').disabled = ps.saving || !e;
+  $('#pr-known').disabled = ps.saving || !e?.mistake;
+  $('#pr-wrong').textContent = e?.mistake ? `再次记不住（已错 ${e.mistakeCount || 1} 次）` : '记不住 · 加入错题本';
   updateProgress();
   if (!e) {
     front.replaceChildren();
@@ -200,6 +236,29 @@ function render(opts = {}) {
   back.replaceChildren(...backParts(e));
   applyFaces(card, front, back, !!opts.animate);
   refreshAiBox();
+}
+
+async function markMistake(mistake) {
+  const entry = cur();
+  if (!entry || ps.saving || ps.loading || swipeLock) return;
+  ps.saving = true;
+  render();
+  try {
+    await api.saveVocabNotes([{ surface: entry.t, kana: entry.k, romaji: entry.r, mistake }]);
+    entry.mistake = mistake;
+    if (mistake) entry.mistakeCount = (entry.mistakeCount || 0) + 1;
+    if (!mistake && ps.scope === 'mistakes') {
+      ps.entries = ps.entries.filter(e => e.t !== entry.t);
+      restart();
+    }
+    bus.emit('vocab:notes-changed', { source: 'practice' });
+    toast(mistake ? '已加入错题本，可在题目范围中选择复习' : '已移出错题本');
+  } catch (error) {
+    toast(`保存失败：${error.message}`, { error: true });
+  } finally {
+    ps.saving = false;
+    render();
+  }
 }
 
   /** 动效时长：关掉「界面动效」或系统要求减弱动态效果时直接返回 0（瞬时切换）。 */
@@ -379,21 +438,30 @@ export function initPractice() {
     flip();
   });
   bindCardSwipe();
-  $('#pr-next').addEventListener('click', next);
-  $('#pr-prev').addEventListener('click', prev);
+  $('#pr-next').addEventListener('click', () => navigate(true));
+  $('#pr-prev').addEventListener('click', () => navigate(false));
+  $('#pr-wrong').addEventListener('click', () => markMistake(true));
+  $('#pr-known').addEventListener('click', () => markMistake(false));
+  $('#pr-collect').addEventListener('click', () => {
+    if (cur()) openWordCollections(cur()).catch(error => toast(error.message, { error: true }));
+  });
   $('#pr-restart').addEventListener('click', () => { if (ps.entries.length) restart(); else loadPracticeVocab(); });
-  $('#pr-scope').addEventListener('change', (ev) => { ps.scope = ev.target.value; loadPracticeVocab(); });
+  $('#pr-scope').addEventListener('change', (ev) => { ps.scope = ev.target.value; cancelNavigation(); return loadPracticeVocab(); });
   document.addEventListener('keydown', (ev) => {
     if (state.appMode !== 'practice' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const t = ev.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (document.querySelector('dialog[open]')) return;
-    if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Enter') { ev.preventDefault(); flip(); }
-    else if (ev.key === 'ArrowRight') { ev.preventDefault(); next(); }
-    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }
+    if ((ev.key === ' ' || ev.code === 'Space' || ev.key === 'Enter') && t?.tagName !== 'BUTTON') { ev.preventDefault(); flip(); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); navigate(true); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); navigate(false); }
+    else if (ev.key.toLowerCase() === 'm' && !ev.repeat) { ev.preventDefault(); markMistake(true); }
   });
   bus.on('song:opened', () => { if (state.appMode === 'practice' && ps.scope === 'song') loadPracticeVocab(); });
   bus.on('song:changed', debounce(() => {
     if (state.appMode === 'practice' && ps.scope === 'song') loadPracticeVocab();
   }, 800));
+  bus.on('vocab:notes-changed', ({ source } = {}) => {
+    if (source !== 'practice' && state.appMode === 'practice') loadPracticeVocab();
+  });
 }

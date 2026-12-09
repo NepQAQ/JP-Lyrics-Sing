@@ -69,7 +69,7 @@ export function stripParticles(t, k, r) {
  * 决定「按出现顺序」的排序）；notes: { [词面]: {meaning, source, note, starred} }（跨歌曲共享）。
  * 返回 entries: [{t, k, r, forms, count, songs, examples, altReadings, edited, meaning, meaningSource, note, starred}]。
  */
-export function buildVocab(songs, notes = {}, maxExamples = 3) {
+export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = false } = {}) {
   const entries = new Map();
   for (const song of songs || []) {
     const sid = song?.id;
@@ -110,6 +110,12 @@ export function buildVocab(songs, notes = {}, maxExamples = 3) {
       }
     }
   }
+  for (const [t, n] of Object.entries(notes || {})) {
+    if (includeSaved && !entries.has(t) && (n.starred || n.mistake || n.collectionIds?.length)) {
+      entries.set(t, { t, k: n.kana || '', r: n.romaji || '', forms: [], count: 0,
+        songs: [], examples: [], readings: {}, edited: false });
+    }
+  }
   const out = [];
   for (const e of entries.values()) {
     const readings = e.readings;
@@ -122,7 +128,17 @@ export function buildVocab(songs, notes = {}, maxExamples = 3) {
     e.meaningSource = n.source || '';
     e.note = n.note || '';
     e.starred = !!n.starred;
+    e.collectionIds = Array.isArray(n.collectionIds) ? [...n.collectionIds] : [];
+    e.mistake = !!n.mistake;
+    e.mistakeCount = n.mistakeCount || 0;
     out.push(e);
   }
   return out;
+}
+
+export function filterVocabScope(entries, scope) {
+  if (scope === 'starred') return entries.filter(e => e.starred);
+  if (scope === 'mistakes') return entries.filter(e => e.mistake);
+  if (scope.startsWith('collection:')) return entries.filter(e => e.collectionIds?.includes(scope.slice(11)));
+  return entries;
 }

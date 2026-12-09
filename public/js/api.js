@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS = {
   cloudSync: true,          // 登录后启用云同步（本地变更防抖推送）
   songOrder: [],            // 曲库手动排序（歌曲 id 列表；随设置云同步）
   vocabNotes: {},           // 单词本笔记（按词面：{meaning, source, note, starred}；随设置云同步）
+  vocabCollections: [],
 };
 
 const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual', 'romaSynced']);
@@ -545,16 +546,19 @@ async function vocab(songId) {
     title: s.title,
     lines: (s.lines || []).map(cleanLine),
   }));
-  const entries = buildVocab(songsIn, readSettings().vocabNotes || {});
+  const entries = buildVocab(songsIn, readSettings().vocabNotes || {}, 3, { includeSaved: !target || target === 'all' });
   return { entries };
 }
 
-/** 保存单词笔记（释义 / 收藏等）。items: [{surface, kana?, meaning?, source?, note?, starred?}]，按词面合并进设置。 */
+/** 保存单词笔记、收藏归属与错题状态；只更新传入字段，按词面跨歌曲共享。 */
 async function saveVocabNotes(items) {
-  const notes = { ...(readSettings().vocabNotes || {}) };
+  const settings = readSettings();
+  const notes = { ...(settings.vocabNotes || {}) };
   for (const it of items || []) {
     const key = String(it?.surface || '').trim();
     if (!key) continue;
+    if (it.collectionIds !== undefined && !Array.isArray(it.collectionIds)) throw new Error('词库选择无效');
+    if (it.collectionIds?.some(id => !settings.vocabCollections.some(c => c.id === id))) throw new Error('所选词库不存在，请重新选择');
     const old = notes[key] || {};
     const next = {
       kana: it.kana !== undefined ? String(it.kana || '') : (old.kana || ''),
@@ -562,11 +566,29 @@ async function saveVocabNotes(items) {
       source: it.source !== undefined ? String(it.source || '') : (old.source || ''),
       note: it.note !== undefined ? String(it.note || '') : (old.note || ''),
       starred: it.starred !== undefined ? !!it.starred : !!old.starred,
+      collectionIds: it.collectionIds !== undefined
+        ? [...new Set(it.collectionIds)]
+        : (old.collectionIds || []),
+      mistake: it.mistake !== undefined ? !!it.mistake : !!old.mistake,
+      mistakeCount: (old.mistakeCount || 0) + (it.mistake === true ? 1 : 0),
+      romaji: it.romaji !== undefined ? String(it.romaji || '') : (old.romaji || ''),
+      updatedAt: Math.max(Date.now(), (Number(old.updatedAt) || 0) + 1),
     };
     notes[key] = next;
   }
   await saveSettings({ vocabNotes: notes });
   return { ok: true };
+}
+
+async function createVocabCollection(name) {
+  const clean = String(name || '').trim();
+  if (!clean || clean.length > 50) throw new Error('词库名称需为 1～50 个字符');
+  const collections = readSettings().vocabCollections;
+  if (collections.some(c => c.name.toLowerCase() === clean.toLowerCase())) throw new Error('词库名称已存在');
+  const collection = { id: 'vc_' + hex(8), name: clean };
+  await saveSettings({ vocabCollections: [...collections, collection] });
+  bus.emit('vocab:collections-changed');
+  return collection;
 }
 
 async function song(id) {
@@ -1456,6 +1478,7 @@ export const api = {
   setOrder,
   vocab,
   saveVocabNotes,
+  createVocabCollection,
   song,
   createSong,
   importSong,

@@ -18,6 +18,7 @@ import { initImageMarks, openImageMarks } from './image-marks-ui.js';
 import { initKtvSync, openKtvSync } from './ktv-sync.js';
 import { initPractice, openPractice, syncPracticeVoice } from './practice.js';
 import { initVocab, openVocab } from './vocab.js';
+import { initVocabLists } from './vocab-lists.js';
 import { initExport, openExport } from './export.js';
 import { speak, stopSpeech } from './tts.js';
 import { lineSpeechText } from './speech-core.js';
@@ -412,8 +413,8 @@ function setAppMode(mode) {
   state.appMode = mode;
   document.body.dataset.app = mode;
   $$('button[data-app]').forEach(b => b.classList.toggle('active', b.dataset.app === mode));
-  if (mode === 'practice') { stopSpeech(); openPractice().catch(() => {}); }
-  if (mode === 'vocab') openVocab().catch(() => {});
+  if (mode === 'practice') { stopSpeech(); openPractice().catch(error => toast(`练习加载失败：${error.message}`, { error: true })); }
+  if (mode === 'vocab') openVocab().catch(error => toast(`单词本加载失败：${error.message}`, { error: true }));
 }
 
 // ---------------------------------------------------------------- 云同步 UI
@@ -461,6 +462,7 @@ async function boot() {
   initKtvSync();
   initPractice();
   initVocab();
+  initVocabLists();
   initExport();
   initLyricsInteractions();
   initSelectionUI();

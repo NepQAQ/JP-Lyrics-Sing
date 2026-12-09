@@ -40,6 +40,7 @@ globalThis.window = { matchMedia: () => ({ matches: reduced }) };
 
 const { state } = await import('../public/js/state.js');
 const { api } = await import('../public/js/api.js');
+const { bus } = await import('../public/js/util.js');
 const { openPractice, initPractice } = await import('../public/js/practice.js');
 let notes = {};
 let saveError = null;
@@ -256,4 +257,74 @@ test('AI 简短释义保存失败后不会在卡片内伪装成已保存', async
   card.listeners.click();
   assert.ok(findMeaningButton(elements.get('#pr-back')));
   assert.equal(Object.values(notes).some(n => n.meaning === '测试释义'), false);
+});
+
+test('点出处歌词再返回保留卡片、背面、上一题和抽题次数，同时刷新释义', async t => {
+  const original = api.vocab;
+  t.mock.method(api, 'vocab', async sid => ({
+    entries: (await original(sid)).entries.map(e => ({
+      ...e, examples: [{ songId: 'test-song', lineId: 'test-line', text: e.t }],
+    })),
+  }));
+  t.after(bus.on('app:mode', mode => { state.appMode = mode; }));
+  await elements.get('#pr-scope').listeners.change({ target: { value: 'song' } });
+  const frontWord = () => elements.get('#pr-front').children.find(e => e.className === 'pr-word').innerHTML;
+  const previous = frontWord();
+  elements.get('#pr-next').listeners.click();
+  card.listeners.click();
+  const current = frontWord();
+  const before = progress();
+  elements.get('#pr-back').children.find(e => e.className === 'pr-exs')
+    .children[0].listeners.click({ stopPropagation() {} });
+  assert.equal(state.appMode, 'lyrics');
+  for (const note of Object.values(notes)) note.meaning = '更新后的释义';
+  state.appMode = 'practice';
+  await openPractice();
+  assert.equal(frontWord(), current);
+  assert.equal(progress(), before);
+  assert.equal(card.classList.contains('flipped'), true);
+  assert.equal(elements.get('#pr-prev').disabled, false);
+  assert.equal(elements.get('#pr-back').children.find(e => e.className === 'pr-mean').children[0].textContent, '更新后的释义');
+  elements.get('#pr-prev').listeners.click();
+  assert.equal(frontWord(), previous);
+  assert.match(progress(), /第 1 题 · 本轮剩 1 \/ 3 次/);
+  await openPractice();
+  elements.get('#pr-next').listeners.click();
+  assert.equal(frontWord(), current);
+  assert.equal(progress(), before);
+});
+
+test('本歌范围换了歌曲会重新开始，全部范围跨歌曲返回仍保留进度', async () => {
+  elements.get('#pr-next').listeners.click();
+  state.song = { id: 'another-song' };
+  await openPractice();
+  assert.match(progress(), /第 1 题/);
+  assert.equal(elements.get('#pr-prev').disabled, true);
+  await elements.get('#pr-scope').listeners.change({ target: { value: 'all' } });
+  elements.get('#pr-next').listeners.click();
+  const before = progress();
+  state.appMode = 'lyrics';
+  state.song = { id: 'third-song' };
+  state.appMode = 'practice';
+  await openPractice();
+  assert.equal(progress(), before);
+  assert.equal(elements.get('#pr-prev').disabled, false);
+});
+
+test('离开后词表变化会重建题目，不恢复已移除的词，手动重抽仍清空历史', async () => {
+  elements.get('#pr-next').listeners.click();
+  state.appMode = 'vocab';
+  for (const note of Object.values(notes)) note.excluded = true;
+  state.appMode = 'practice';
+  await openPractice();
+  const entries = (await api.vocab()).entries;
+  assert.equal(card.hidden, entries.length === 0);
+  assert.equal(elements.get('#pr-prev').disabled, true);
+  assert.ok(entries.every(e => !notes[e.t]?.excluded));
+  notes = {};
+  await openPractice();
+  elements.get('#pr-next').listeners.click();
+  elements.get('#pr-restart').listeners.click();
+  assert.match(progress(), /第 1 题/);
+  assert.equal(elements.get('#pr-prev').disabled, true);
 });

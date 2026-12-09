@@ -24,6 +24,7 @@ const ps = {
   loading: false,
   saving: false,
   loadId: 0,
+  context: null,
   analysis: new Map(),   // t -> { data } | { error } | { loading: true }
 };
 
@@ -44,14 +45,15 @@ export async function openPractice() {
   if (ps.scope === 'song' && !state.song) ps.scope = 'all';
   await syncVocabScopes();
   $('#pr-scope').value = ps.scope;
-  await loadPracticeVocab();
+  await loadPracticeVocab({ preserveProgress: true });
 }
 
-async function loadPracticeVocab() {
+async function loadPracticeVocab({ preserveProgress = false } = {}) {
   const loadId = ++ps.loadId;
   const scope = ps.scope;
   cancelNavigation();
   const sid = scope === 'song' ? state.song?.id : 'all';
+  const context = JSON.stringify([scope, sid]);
   ps.loading = false;
   if (!sid) { setEmpty('还没有打开歌曲。可以在上方切换到「全部歌曲」。'); return; }
   ps.loading = true;
@@ -59,7 +61,20 @@ async function loadPracticeVocab() {
   try {
     const res = await api.vocab(sid);
     if (loadId !== ps.loadId) return;
-    ps.entries = filterVocabScope(res.entries || [], scope);
+    const entries = filterVocabScope(res.entries || [], scope);
+    const resume = preserveProgress && ps.context === context && ps.deck && cur()
+      && entries.length === ps.entries.length
+      && entries.every((entry, i) => entry.t === ps.entries[i].t && entry.count === ps.entries[i].count);
+    if (resume) {
+      // 牌堆和历史共享词条对象，刷新释义等数据而不改变抽题进度。
+      entries.forEach((entry, i) => Object.assign(ps.entries[i], entry));
+      ps.loading = false;
+      render();
+      setStatus('已继续上次练习');
+      return;
+    }
+    ps.entries = entries;
+    ps.context = context;
   } catch (e) {
     if (loadId !== ps.loadId) return;
     ps.entries = [];
@@ -233,6 +248,7 @@ function render(opts = {}) {
   }
 
   front.replaceChildren(
+    speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t), e),
     h('div', { class: 'pr-word', lang: 'ja', html: cardFrontHTML(e, script(), escapeHTML) }),
     h('div', { class: 'pr-hint muted small', text: '点击卡片 / 空格 翻面' }),
   );
@@ -306,6 +322,8 @@ function applyFaces(card, front, back, animate) {
   const ms = animate ? flipMs() : 0;
   front.setAttribute('aria-hidden', String(want));
   back.setAttribute('aria-hidden', String(!want));
+  front.inert = want;
+  back.inert = !want;
     if (!ms) card.classList.add('no-flip');
     // 内容刚被 replaceChildren 重建，先让浏览器落一次样式，rotateY 的过渡才会真正播放
     void card.offsetWidth;
@@ -317,7 +335,7 @@ function applyFaces(card, front, back, animate) {
 }
 
 function speakButton(text, entry) {
-  const btn = h('button', { type: 'button', class: 'btn small ghost pr-say', text: '🔊 朗读', title: '朗读' });
+  const btn = h('button', { type: 'button', class: 'btn small ghost pr-say', text: '🔊', title: '朗读单词', 'aria-label': '朗读单词' });
   btn.addEventListener('click', async (ev) => { ev.stopPropagation(); if (await speak(text)) recordStudied(entry); });
   return btn;
 }
@@ -340,10 +358,10 @@ function backParts(e) {
     h('div', { class: 'pr-head' },
       h('span', { class: 'pr-word-sm', lang: 'ja', html: wordFuriganaHTML(e, script(), escapeHTML) }),
       speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t), e)),
+    meanings,
     h('div', { class: 'pr-reads' },
       h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
       h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
-    meanings,
     h('div', { class: 'pr-section-title', text: '出处歌词' }),
     songTitles.length ? h('div', { class: 'pr-songs muted small', text: '出自：' + songTitles.join('、') }) : null,
     examples.length ? h('div', { class: 'pr-exs' }, ...examples) : h('div', { class: 'muted small', text: '没有例句' }),

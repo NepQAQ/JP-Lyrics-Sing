@@ -1,4 +1,4 @@
-/* v1.21 delivery: responsive practice cards and horizontal swipe transitions. */
+/* Dictionary-style flip cards, with adaptive sizing and lyric/AI details. */
 .pr-stage {
   display: flex;
   flex-direction: column;
@@ -21,6 +21,7 @@ body[data-app="practice"] .practice {
 }
 
 .pr-card {
+  --pr-shadow: 0 8px 30px rgb(0 0 0 / 8%);
   width: 100%;
   max-width: none;
   flex: 1 0 auto;
@@ -31,32 +32,37 @@ body[data-app="practice"] .practice {
   padding: 0;
   border: 0;
   border-radius: 20px;
-  box-shadow: 0 8px 30px rgb(0 0 0 / 8%);
-  overflow: hidden;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
   perspective: 1000px;
   touch-action: pan-y;
-  transition: box-shadow .2s ease;
 }
 .pr-card[hidden] { display: none; }
 .pr-card:focus-visible {
-  box-shadow: 0 0 0 4px var(--accent-soft), 0 8px 30px rgb(0 0 0 / 8%);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
-.pr-card:active { box-shadow: 0 4px 16px rgb(0 0 0 / 12%); }
 
 .pr-inner {
   flex: 1 1 auto;
   min-height: 0;
-  transition: transform .3s cubic-bezier(.4, 0, .2, 1);
+  transition: transform .6s cubic-bezier(.4, 0, .2, 1);
 }
 .pr-card.no-flip .pr-inner { transition: none; }
+.pr-card.no-flip .pr-face { transition: none; }
 .pr-face {
+  position: relative;
   grid-template-columns: minmax(0, 1fr);
   padding: 20px;
+  background: var(--surface);
   border-radius: 20px;
+  box-shadow: var(--pr-shadow);
+  transition: visibility 0s linear .6s;
 }
 .pr-front { place-items: center; align-content: center; gap: 20px; }
+.pr-front > .pr-say { position: absolute; top: 20px; right: 20px; }
 .pr-word {
-  font-size: clamp(38px, 5vw, 96px);
+  font-size: clamp(44px, 5vw, 96px);
   line-height: 1.35;
   font-weight: 700;
   letter-spacing: .01em;
@@ -66,27 +72,35 @@ body[data-app="practice"] .practice {
 .pr-word ruby rt { font-size: .38em; color: var(--text-2); font-weight: 500; }
 .pr-hint { font-size: 13px; opacity: .8; }
 
-.pr-back { align-content: start; gap: 10px; }
-.pr-back .pr-head { align-items: center; justify-content: space-between; }
-.pr-back .pr-word-sm { font-size: 24px; line-height: 1.4; }
+.pr-back { align-content: center; gap: 16px; }
+.pr-back .pr-head { position: relative; justify-content: center; padding: 0 46px; }
+.pr-back .pr-head .pr-say { position: absolute; top: 0; right: 0; }
+.pr-back .pr-word-sm { font-size: 24px; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
+.pr-back .pr-mean { justify-content: center; text-align: center; }
 .pr-back .pr-mean-text {
-  font-size: 20px;
+  font-size: clamp(26px, 3vw, 36px);
   font-weight: 600;
   color: var(--accent);
   line-height: 1.45;
 }
-.pr-back .pr-reads { font-size: 14px; }
+.pr-back .pr-reads { justify-content: center; font-size: 16px; }
 .pr-back .vb-kana {
   background: var(--surface-2, var(--bg));
   padding: 4px 12px;
   border-radius: 8px;
 }
-.pr-back .pr-say.pr-say {
+.pr-say.pr-say {
   width: 36px; height: 36px; min-width: 36px;
   padding: 0; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 16px; box-shadow: 0 2px 5px rgb(0 0 0 / 5%);
+  background: var(--surface-2, var(--bg)); color: var(--text);
+  border: 0;
+  transition: transform .2s ease, background .2s ease;
 }
+.pr-say:hover { transform: scale(1.1); }
+.pr-say:active { transform: scale(.95); }
+.pr-back .pr-section-title { border-top: 1px solid var(--border); padding-top: 20px; margin-top: 4px; }
 
 .pr-card.pr-swipe-left { animation: pr-slide-out-left .3s cubic-bezier(.4, 0, .2, 1) forwards; }
 .pr-card.pr-swipe-right { animation: pr-slide-out-right .3s cubic-bezier(.4, 0, .2, 1) forwards; }
@@ -111,12 +125,12 @@ body[data-app="practice"] .practice {
   .pr-card.pr-slide-in-right, .pr-card.pr-slide-in-left { animation: none !important; }
 }
 
-:root[data-theme="dark"] .pr-card { box-shadow: 0 8px 30px rgb(0 0 0 / 30%); }
+:root[data-theme="dark"] .pr-card { --pr-shadow: 0 8px 30px rgb(0 0 0 / 30%); }
 @media (min-width: 720px) {
   .pr-face { padding: 28px 30px; gap: 14px; }
   .pr-back .pr-word-sm { font-size: 28px; }
-  .pr-back .pr-mean-text { font-size: 22px; }
-  .pr-back .pr-reads { font-size: 15px; }
+  .pr-front > .pr-say { top: 28px; right: 30px; }
+  .pr-back .pr-reads { font-size: 18px; }
   .pr-ex { font-size: 15.5px; }
 }
 

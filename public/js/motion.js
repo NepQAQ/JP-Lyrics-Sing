@@ -5,8 +5,8 @@
 /** 关闭动效时挂在 <html> 上的 class（与 reduced-motion 走同一条静态路径）。 */
 export const MOTION_OFF_CLASS = 'motion-off';
 
-/** 卡片翻面时长（ms），需与 css/app.css 里 .pr-inner 的 transition 保持一致。 */
-export const FLIP_MS = 300;
+/** 卡片翻面时长（ms），需与 css/card-swipe.css 里 .pr-inner 的 transition 保持一致。 */
+export const FLIP_MS = 600;
 
 /**
  * 是否处于系统「减弱动态效果」。

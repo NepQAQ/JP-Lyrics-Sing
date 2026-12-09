@@ -3,7 +3,7 @@
 import { $, h, escapeHTML, toast, bus, debounce } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
-import { rubyAllHTML, toHiragana, toKatakana, kanaToRomaji } from './kana.js';
+import { cardFrontHTML, wordFuriganaHTML, hiraReadHTML, kataReadText } from './word-card.js';
 import { speak, stopSpeech, VOICES } from './tts.js';
 import { createDeck } from './quiz-core.js';
 import { highlightForm, jumpToLine } from './line-jump.js';
@@ -157,7 +157,7 @@ function render(opts = {}) {
   }
 
   front.replaceChildren(
-    h('div', { class: 'pr-word', lang: 'ja', html: rubyAllHTML(e.t, e.k, script(), escapeHTML) }),
+    h('div', { class: 'pr-word', lang: 'ja', html: cardFrontHTML(e, script(), escapeHTML) }),
     h('div', { class: 'pr-hint muted small', text: '点击卡片 / 空格 翻面' }),
   );
   back.replaceChildren(...backParts(e));
@@ -198,9 +198,6 @@ function speakButton(text) {
 }
 
 function backParts(e) {
-  const hira = toHiragana(e.k || '');
-  const kata = toKatakana(e.k || '');
-  const romaji = e.r || (e.k ? kanaToRomaji(e.k) : '');
   const meanings = h('div', { class: 'pr-mean' },
     h('span', { class: 'pr-mean-text', lang: 'zh-CN', text: e.meaning || '还没有释义' }),
     e.meaning ? h('span', { class: `vb-src ${e.meaningSource || ''}`, text: sourceLabel(e.meaningSource) }) : null,
@@ -216,12 +213,11 @@ function backParts(e) {
 
   return [
     h('div', { class: 'pr-head' },
-      h('span', { class: 'pr-word-sm', lang: 'ja', html: rubyAllHTML(e.t, e.k, script(), escapeHTML) }),
+      h('span', { class: 'pr-word-sm', lang: 'ja', html: wordFuriganaHTML(e, script(), escapeHTML) }),
       speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t))),
     h('div', { class: 'pr-reads' },
-      h('span', { class: 'vb-kana', lang: 'ja', title: '平假名', text: hira || '—' }),
-      h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kata || '—' }),
-      h('span', { class: 'vb-ro', title: '罗马音', text: romaji || '—' })),
+      h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
+            h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
     meanings,
     h('div', { class: 'pr-section-title', text: '出处歌词' }),
     songTitles.length ? h('div', { class: 'pr-songs muted small', text: '出自：' + songTitles.join('、') }) : null,

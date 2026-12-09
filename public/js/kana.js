@@ -283,10 +283,23 @@ export function rubyRomajiHTML(surface, reading, script = 'hiragana', esc = (s) 
       const rt = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
       return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
     }
-    return kanaToRomajiUnits(seg.b).map(u => (
-      u.roma ? `<ruby>${esc(u.kana)}<rt>${esc(u.roma)}</rt></ruby>` : esc(u.kana)
-    )).join('');
+    const kata = isKatakanaWord(seg.b);
+        return kanaToRomajiUnits(seg.b).map(u => {
+        const base = kata ? toKatakana(u.kana) : u.kana;
+        return u.roma ? `<ruby>${esc(base)}<rt>${esc(u.roma)}</rt></ruby>` : esc(base);
+      }).join('');
   }).join('');
+}
+
+/**
+ * 纯假名串逐字注罗马音：每个假名（拗音、促音、长音按单位合并）上方是它自己的罗马音。
+ * 用于单词本 / 练习卡的「平假名」读音行，替代原先并排在右侧的罗马音文本。
+ *   kanaRomajiHTML('さわった') → <ruby>さ<rt>sa</rt></ruby><ruby>わ<rt>wa</rt></ruby><ruby>った<rt>tta</rt></ruby>
+ */
+export function kanaRomajiHTML(kana, esc = (s) => s) {
+  return kanaToRomajiUnits(kana).map(u => (
+    u.roma ? `<ruby>${esc(u.kana)}<rt>${esc(u.roma)}</rt></ruby>` : esc(u.kana)
+  )).join('');
 }
 
 // ---------------------------------------------------------------- 罗马音 → 假名（不需要日语输入法）

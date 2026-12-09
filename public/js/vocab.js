@@ -5,7 +5,8 @@
 import { $, h, escapeHTML, toast, bus, debounce, downloadText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
-import { rubyAllHTML, toHiragana, toKatakana, kanaToRomaji } from './kana.js';
+import { toHiragana, toKatakana } from './kana.js';
+import { wordFuriganaHTML, hiraReadHTML, kataReadText } from './word-card.js';
 import { baseFormOf, ensureTokenizer } from './analyzer.js';
 import { speak } from './tts.js';
 import { highlightForm, jumpToLine } from './line-jump.js';
@@ -102,9 +103,6 @@ function renderVocab() {
 
 function entryRow(e) {
   const script = state.settings.kanaScript || 'hiragana';
-  const hira = toHiragana(e.k || '');
-  const kata = toKatakana(e.k || '');
-  const romaji = e.r || (e.k ? kanaToRomaji(e.k) : '');
   const row = h('div', { class: 'vb-row', dataset: { t: e.t } });
   const star = h('button', { type: 'button', class: `vb-star${e.starred ? ' on' : ''}`, title: e.starred ? '取消收藏' : '收藏', text: e.starred ? '★' : '☆' });
   star.addEventListener('click', async () => {
@@ -148,14 +146,13 @@ function entryRow(e) {
   const parts = [
     h('div', { class: 'vb-head' },
       star,
-      h('span', { class: 'vb-word', lang: 'ja', html: rubyAllHTML(e.t, e.k, script, escapeHTML) }),
+      h('span', { class: 'vb-word', lang: 'ja', html: wordFuriganaHTML(e, script, escapeHTML) }),
       say,
       h('span', { class: 'vb-count muted small', text: `×${e.count}` }),
       e.edited ? h('span', { class: 'badge edit', title: '读音来自你编辑过的歌词', text: '已编辑' }) : null),
     h('div', { class: 'vb-read' },
-      h('span', { class: 'vb-kana', lang: 'ja', title: '平假名', text: hira || '—' }),
-      h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kata || '—' }),
-      h('span', { class: 'vb-ro', title: '罗马音', text: romaji || '—' })),
+      h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
+            h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
     (e.base || (e.altReadings?.length) || (e.forms?.length))
       ? h('div', { class: 'vb-extra muted small', lang: 'ja' },
         e.base ? h('span', { html: `原形：<b>${escapeHTML(e.base)}</b>（${escapeHTML(toHiragana(e.baseKana || ''))}）` }) : null,

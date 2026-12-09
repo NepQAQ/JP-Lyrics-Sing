@@ -838,7 +838,6 @@ body[data-app="vocab"] .vocab { display: block; }
 .vb-read { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
 .vb-kana { font-family: var(--font-jp); font-size: 15px; }
 .vb-kana.kata { color: var(--text-2); }
-.vb-ro { font-size: 13px; color: var(--accent); }
 .vb-extra { display: flex; gap: 10px; flex-wrap: wrap; }
 .vb-mean-row { display: flex; gap: 6px; align-items: center; }
 .vb-mean { min-height: 30px; padding: 4px 8px; }

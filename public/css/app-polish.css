@@ -58,7 +58,7 @@
   .tag { font-size: 12px; }
   .badge { font-size: 12px; line-height: 20px; }
 
-  .lib-meta, .sr-meta, .vb-ro, .bind-row { font-size: 13px; }
+  .lib-meta, .sr-meta, .bind-row { font-size: 13px; }
   .set-label, .fs-row, .field > span, .field-label, .wt-info, .notice { font-size: 13px; }
   .status-line, .time, .hist-sum { font-size: 13px; }
   .imp-fname { font-size: 13.5px; }
@@ -478,5 +478,15 @@ input[type=range].jpls::-moz-range-thumb {
   line-height: 1.1;
   white-space: nowrap;
   font-weight: 400;
+}
+
+/* 练习卡背面 / 单词本的读音行：平假名逐字上方是罗马音（替代原来的并排罗马音） */
+.pr-reads ruby rt,
+.vb-kana ruby rt {
+  font-size: .7em;
+  line-height: 1.1;
+  font-weight: 400;
+  color: var(--accent);
+  white-space: nowrap;
 }
 

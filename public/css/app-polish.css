@@ -473,3 +473,10 @@ input[type=range].jpls::-moz-range-thumb {
     scroll-behavior: auto !important;
   }
 
+/* 假名上方的逐字罗马音：小号、不换行、不挤压行高 */
+.jp ruby rt {
+  line-height: 1.1;
+  white-space: nowrap;
+  font-weight: 400;
+}
+

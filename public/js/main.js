@@ -20,6 +20,7 @@ import { initPractice, openPractice, syncPracticeVoice } from './practice.js';
 import { initVocab, openVocab } from './vocab.js';
 import { initExport, openExport } from './export.js';
 import { speak, stopSpeech } from './tts.js';
+import { lineSpeechText } from './speech-core.js';
 import { lineStart, LINE_PREROLL } from './timing.js';
 import { init as initAuth } from './auth.js';
 import { init as initCloud } from './cloud.js';
@@ -56,7 +57,7 @@ function syncSettingsUI() {
 }
 
 function initSettingsUI() {
-  const RERENDER = new Set(['layout', 'kanaScript', 'longLineChars', 'songLang']);
+  const RERENDER = new Set(['layout', 'kanaScript', 'longLineChars', 'songLang', 'romajiOnKana']);
   $$('#settings [data-set]').forEach(el => {
     el.addEventListener('change', () => {
       const key = el.dataset.set;
@@ -239,7 +240,11 @@ function initLyricsInteractions() {
       if (act === 'play') {
         if (player.segment && !player.segment.loop && player.segment.lineId === line.id) { clearSegment(); togglePlay(); }
         else playLine(line);
-      } else if (act === 'speak') speak(line.text, { lang: state.settings.songLang === 'en' || state.settings.songLang === 'ko' ? state.settings.songLang : 'ja' });
+      } else if (act === 'speak') {
+        const lang = state.settings.songLang === 'en' || state.settings.songLang === 'ko' ? state.settings.songLang : 'ja';
+        const text = lang === 'ja' ? (lineSpeechText(line) || line.text) : line.text;
+        speak(text, { lang });
+      }
       else if (act === 'edit') openLineEditor(line);
       return;
     }

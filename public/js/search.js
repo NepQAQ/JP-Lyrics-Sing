@@ -4,6 +4,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { openSong, autoEnrich, marumaruCandidates, applyMarumaru } from './song.js';
 import { parseMarumaruLink } from './mmaru-index.js';
+import { isCreditLine } from './credits.js';
 
 let reqId = 0;
 
@@ -157,15 +158,18 @@ async function loadNetease(item) {
     // 网易云自带的逐假名罗马音（po kke no ta ka ra mo no）：分析时用它校正读音、给数字补读法
     roma: typeof l.romaji === 'string' && l.romaji.trim() ? l.romaji.trim() : null,
   })).filter(l => Number.isFinite(l.time) && l.text);
-  if (!lines.length) { toast('该结果没有可用歌词', { error: true }); return; }
+  const kept = lines.filter(l => !isCreditLine(l.text));
+  const removed = lines.length - kept.length;
+  if (!kept.length) { toast('该结果没有可用歌词', { error: true }); return; }
   const song = await commitLyrics({
     source: 'netease', sourceId: String(data.id || item.id),
     title: data.title || item.title, artist: data.artist || item.artist, album: data.album || item.album,
-    duration: (item.duration || 0) / 1000, lines, timeline: 'synced',
+  duration: (item.duration || 0) / 1000, lines: kept, timeline: 'synced',
   });
   if (song) {
+  if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
     setStatus('已载入，正在后台补充 Marumaru 注音…');
-    autoEnrich(state.song, { marumaru: true, timing: !lines.some(l => l.wordTiming) }).then(() => setStatus(''));
+  autoEnrich(state.song, { marumaru: true, timing: !kept.some(l => l.wordTiming) }).then(() => setStatus(''));
   }
 }
 
@@ -173,11 +177,15 @@ async function loadLrclib(item) {
   const text = item.syncedLyrics || item.plainLyrics || '';
   if (!text) { toast('该结果没有歌词内容', { error: true }); return; }
   const parsed = await api.parseLrc(text);
+  const kept = (parsed.lines || []).filter(l => !isCreditLine(l.text));
+  const removed = (parsed.lines || []).length - kept.length;
+  if (!kept.length) { toast('该结果没有可用歌词', { error: true }); return; }
   const song = await commitLyrics({
     source: 'lrclib', sourceId: String(item.id), title: item.trackName, artist: item.artistName,
-    album: item.albumName, duration: item.duration, lines: parsed.lines, timeline: parsed.timeline,
+  album: item.albumName, duration: item.duration, lines: kept, timeline: parsed.timeline,
   });
   if (song) {
+  if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
     setStatus('已载入，正在后台补充 Marumaru 注音与中文…');
     autoEnrich(state.song, { marumaru: true, timing: true }).then(() => setStatus(''));
   }

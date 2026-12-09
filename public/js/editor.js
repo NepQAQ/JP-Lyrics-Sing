@@ -12,6 +12,7 @@ import { analyzeText, readingFor, wordsMatchText, setUserDict, getUserDict, isRe
 import { splitReading, wordKanaToRomaji, wordRomajiToKana, toHiragana, toKatakana, isLatinWord, isKatakanaWord } from './kana.js';
 import { attachRomajiIME } from './ime.js';
 import { lyricTime, playLine } from './player.js';
+import { filterCreditLines } from './credits.js';
 import { lineStart } from './timing.js';
 import { getWords, isEnglish, isKorean, isWordMarks, marksField, marksFromWords, wordsField, readingLineField, stripWmWords, wmStructureChanged, wmSplitWord, segmentEnglish } from './english.js';
 import { segmentKorean, romanizeWord } from './korean.js';
@@ -891,6 +892,12 @@ function initFulltext() {
     e.target.value = '';
     if (!f) return;
     $('#ft-text').value = await readTextFile(f);
+  });
+  $('#ft-filter').addEventListener('click', () => {
+    const box = $('#ft-text');
+    const res = filterCreditLines(box.value);
+    box.value = res.text;
+    toast(res.removed > 0 ? `已过滤 ${res.removed} 行制作信息` : '没有找到制作信息行');
   });
   $('#ft-save').addEventListener('click', async () => {
     const lrc = $('#ft-text').value;

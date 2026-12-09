@@ -220,6 +220,75 @@ export function rubyAllHTML(surface, reading, script = 'hiragana', esc = (s) => 
   }).join('');
 }
 
+// ---------------------------------------------------------------- 逐假名罗马音（假名上方注音）
+/**
+ * 把假名串切成「一个假名 = 一个单位」并给出该单位的罗马音：
+ *   - 拗音（きゃ / しょ / てぃ / ふぁ…）合成一个单位；
+ *   - 促音 っ 并入后一个单位（双写辅音），如 っか → kka；
+ *   - 长音 ー / 〜 并入前一个单位（延长元音）；
+ *   - ん 单独一个单位；
+ *   - 非假名字符原样返回单位（roma 为空）。
+ * 返回 [{ kana, roma }]。
+ */
+export function kanaToRomajiUnits(kana) {
+  const s = toHiragana(kana || '');
+  const units = [];
+  let pendingSokuon = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === 'っ') { pendingSokuon = true; continue; }
+    if (ch === 'ー' || ch === '〜') {
+      const prev = units[units.length - 1];
+      if (prev) {
+        prev.kana += ch;
+        const v = (prev.roma.match(/[aeiou]$/) || [])[0];
+        if (v) prev.roma += v;
+      } else {
+        units.push({ kana: ch, roma: '' });
+      }
+      continue;
+    }
+    const two = s.slice(i, i + 2);
+    let syl = null;
+    let len = 1;
+    if (DIGRAPHS[two]) { syl = DIGRAPHS[two]; len = 2; }
+    else if (MONO[ch] !== undefined) syl = MONO[ch];
+    const prefix = pendingSokuon ? 'っ' : '';
+    pendingSokuon = false;
+    if (syl === null) {
+      units.push({ kana: prefix + ch, roma: '' });
+      continue;
+    }
+    let roma = syl;
+    if (prefix) {
+      if (syl.startsWith('ch')) roma = 't' + syl;
+      else if (/^[bcdfghjklmpqrstvwxyz]/.test(syl)) roma = syl[0] + syl;
+    }
+    units.push({ kana: prefix + s.slice(i, i + len), roma });
+    i += len - 1;
+  }
+  if (pendingSokuon) units.push({ kana: 'っ', roma: '' });
+  return units;
+}
+
+/**
+ * 汉字上方注假名（同 rubyHTML），假名上方注各自的罗马音。
+ * 汉字分片保持 <ruby>汉字<rt>假名</rt></ruby>；无 rt 的分片里每个假名单位渲染
+ * <ruby>假名<rt>romaji</rt></ruby>，符号 / 拉丁字母 / 数字原样输出且不加 rt。
+ */
+export function rubyRomajiHTML(surface, reading, script = 'hiragana', esc = (s) => s) {
+  const segs = alignRuby(surface, reading);
+  return segs.map(seg => {
+    if (seg.rt) {
+      const rt = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
+      return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
+    }
+    return kanaToRomajiUnits(seg.b).map(u => (
+      u.roma ? `<ruby>${esc(u.kana)}<rt>${esc(u.roma)}</rt></ruby>` : esc(u.kana)
+    )).join('');
+  }).join('');
+}
+
 // ---------------------------------------------------------------- 罗马音 → 假名（不需要日语输入法）
 // 规则与常见日语输入法一致：ka→か、shi/si→し、tsu/tu→つ、kka→っか、nn / n' / n+辅音→ん、xa/la→ぁ、- → ー
 const R2K = {

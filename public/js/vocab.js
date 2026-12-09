@@ -113,7 +113,7 @@ function entryRow(e) {
     if (vs.scope === 'starred') renderVocab(); else row.replaceWith(entryRow(e));
   });
   const say = h('button', { type: 'button', class: 'tool', title: '朗读', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4 4 0 0 1 0 6"/></svg>' });
-  say.addEventListener('click', () => speak(e.base || e.t));
+  say.addEventListener('click', () => speak(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t)));
 
   const meaning = h('input', { class: 'input vb-mean', value: e.meaning || '', placeholder: '释义（可编辑，自动保存）', lang: 'zh-CN' });
     const tag = h('span', { class: `vb-src ${e.meaningSource || ''}`, text: e.meaning ? sourceLabel(e.meaningSource) : '' });

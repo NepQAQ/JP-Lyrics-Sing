@@ -115,6 +115,7 @@
     <div class="chips">
       <label class="chk" data-lang="ja"><input type="checkbox" data-set="showFurigana" /> 假名注音</label>
       <label class="chk" data-lang="ja"><input type="checkbox" data-set="showRomaji" /> 罗马音</label>
+      <label class="chk" data-lang="ja"><input type="checkbox" data-set="romajiOnKana" /> 罗马音注在假名上方（每个假名对应自己的罗马音）</label>
       <label class="chk" data-lang="en"><input type="checkbox" data-set="showEnIpa" /> 音标</label>
       <label class="chk" data-lang="ko"><input type="checkbox" data-set="showKoRo" /> 罗马字</label>
       <label class="chk"><input type="checkbox" data-set="showZh" /> 中文</label>
@@ -588,6 +589,7 @@
   <div class="dlg-body">
     <div class="form-row">
       <label class="btn small"><input id="ft-file" type="file" accept=".lrc,.txt" hidden />从文件载入</label>
+      <button id="ft-filter" class="btn small" type="button">过滤制作信息</button>
       <span class="muted small">每行 <code>[分:秒.百分秒]歌词</code>；没有时间标签则按纯文本处理（可再「打轴」）。同一时间戳的第二行（非日语）会作为中文翻译。</span>
     </div>
     <textarea id="ft-text" class="input mono" rows="18" lang="ja" spellcheck="false"></textarea>

@@ -1,7 +1,7 @@
 // 歌词渲染：行 → 单词（注音 / 罗马音 / 标记 / 样式）
 import { $, escapeHTML, h } from './util.js';
 import { state } from './state.js';
-import { rubyHTML } from './kana.js';
+import { rubyHTML, rubyRomajiHTML } from './kana.js';
 import { lineRomaji } from './analyzer.js';
 import { getWords, isEnglish, isKorean, isWordMarks, readingLineField } from './english.js';
 import { getReadingMarks, readingLettersHTML, lettersHTML, ARC_HTML } from './romarks.js';
@@ -141,7 +141,10 @@ export function jpHTML(line, { inline = false } = {}) {
     const ci = w.p ? 0 : color++;
     const note = w.m?.note ? ` data-note="${escapeHTML(w.m.note)}"` : '';
     const title = w.m?.note ? ` title="${escapeHTML(w.m.note)}"` : '';
-    const ruby = w.p ? escapeHTML(w.t) : rubyHTML(w.t, w.k, script, escapeHTML);
+    const ruby = w.p ? escapeHTML(w.t)
+      : (state.settings.romajiOnKana
+        ? rubyRomajiHTML(w.t, w.k, script, escapeHTML)
+        : rubyHTML(w.t, w.k, script, escapeHTML));
     if (!inline) {
       return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}>${ruby}</span>`;
     }

@@ -281,6 +281,8 @@ export function applyDisplayClasses() {
   b.classList.toggle('layout-inline', s.layout === 'inline');
   b.dataset.wordStyle = s.wordStyle || 'box';
   b.classList.toggle('ws-long-only', !!s.wordStyleLongOnly);
+    // 动效开关：关掉后在 <html> 上打 .motion-off，与系统「减弱动态效果」共用同一套静态 CSS
+      document.documentElement.classList.toggle('motion-off', s.motion === false);
   const rs = document.documentElement.style;
   rs.setProperty('--font-scale', String(s.fontScale || 1));
   // 分行字号（各语种独立）：日语栈 / 英语栈 / 韩语栈 / 中文

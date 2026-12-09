@@ -153,7 +153,12 @@ textarea.input { resize: vertical; line-height: 1.6; }
   display: inline-block; padding: 4px 12px; border: 0; border-radius: 7px; background: transparent; cursor: pointer;
   color: var(--text-2); font-size: 13px; white-space: nowrap;
 }
-.seg > label input { display: none; }
+/* 单选框「视觉隐藏但可聚焦」：保留 :checked 作为唯一状态源，同时让方向键切换与读屏软件可用 */
+.seg > label input {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  opacity: 0; overflow: hidden; clip-path: inset(50%); pointer-events: none;
+}
+.seg > label input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 .seg > button.active, .seg > label input:checked + span { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .seg.small > button, .seg.small > label > span { padding: 3px 10px; font-size: 12.5px; }
 .seg.tiny > button { padding: 2px 8px; font-size: 12px; }
@@ -430,7 +435,7 @@ body.editing .topbar { box-shadow: inset 0 -2px 0 var(--accent); }
 .empty-actions { display: flex; gap: 8px; justify-content: center; margin: 16px 0 8px; flex-wrap: wrap; }
 
 /* ---------------------------------------------------------------- 卡片练习 */
-.practice { position: absolute; inset: 0; overflow-y: auto; padding: 16px 20px 40px; display: none; }
+.practice { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; padding: 16px 20px 40px; display: none; }
 body[data-app="practice"] .practice { display: block; }
 .pr-toolbar {
   max-width: 900px; margin: 0 auto 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -443,10 +448,27 @@ body[data-app="practice"] .practice { display: block; }
 .pr-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px;
   box-shadow: 0 6px 22px rgb(0 0 0 / 6%); cursor: pointer; outline: none; min-height: 220px;
-  display: flex; flex-direction: column; gap: 12px;
+  perspective: 1400px;
 }
 .pr-card:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
-.pr-face { display: grid; gap: 12px; }
+/* 3D 翻面（借鉴 Animation Handbook 的 flip-card-3d，MIT，见 THIRD-PARTY-NOTICES.md）：
+   两面叠在同一个网格单元里 → 卡片高度恒取较高的一面，翻面时不跳动；
+   背面预先 rotateY(180deg)，两面都 backface-visibility:hidden，转到背面时正面自然被遮住。 */
+.pr-inner {
+  display: grid; grid-template-areas: 'face'; transform-style: preserve-3d;
+  transition: transform .3s cubic-bezier(.32, .9, .28, 1);
+}
+.pr-card.flipped .pr-inner { transform: rotateY(180deg); }
+.pr-card.no-flip .pr-inner { transition: none; }
+.pr-face {
+  grid-area: face; display: grid; gap: 12px; min-width: 0;
+  backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  visibility: hidden; transition: visibility 0s linear .3s;
+}
+/* 当前面立刻可见；被转走的那一面等 0.3s（动画结束）再收起来，期间仍参与布局 */
+.pr-card:not(.flipped) .pr-front,
+.pr-card.flipped .pr-back { visibility: visible; transition-delay: 0s; }
+.pr-back { transform: rotateY(180deg); }
 .pr-front { place-items: center; gap: 18px; padding: 26px 0; }
 .pr-word { font-family: var(--font-jp); font-size: 42px; line-height: 1.6; text-align: center; }
 .pr-word ruby rt, .pr-word-sm ruby rt { font-size: 0.42em; color: var(--text-2); font-weight: 500; }
@@ -696,11 +718,13 @@ body.editing .spacer.bottom { height: 60vh; }
 .dict-row .dt { font-family: var(--font-jp); font-weight: 600; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(var(--player-h) + var(--player-safe) + 16px); transform: translate(-50%, 8px); z-index: 100; opacity: 0;
+  position: fixed; left: 50%; bottom: calc(var(--player-h) + var(--player-safe) + 16px); transform: translate(-50%, 10px) scale(.96); z-index: 100; opacity: 0;
   background: var(--text); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; max-width: min(560px, 90vw);
-  transition: opacity .18s, transform .18s; pointer-events: none;
+  /* 进场：上浮 + 淡入 + 轻微放大；退场用更短的时长平滑淡出（借鉴 Animation Handbook 的 toast-notification） */
+  transition: opacity .16s ease, transform .26s cubic-bezier(.22, 1, .36, 1); pointer-events: none;
 }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+.toast:not(.show) { transition-duration: .16s; }
 .toast.error { background: var(--danger); color: #fff; }
 
 /* ---------------------------------------------------------------- 响应式 */

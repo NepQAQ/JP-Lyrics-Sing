@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/app.css" />
-  <link rel="stylesheet" href="css/app-polish.css?v=1" />
+  <link rel="stylesheet" href="css/app.css?v=2" />
+    <link rel="stylesheet" href="css/app-polish.css?v=2" />
   <script>try{if(localStorage.getItem('jls-player-collapsed')==='1')document.documentElement.classList.add('player-collapsed')}catch(e){}</script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='sans-serif'>歌</text></svg>" />
 </head>
@@ -118,6 +118,7 @@
       <label class="chk" data-lang="en"><input type="checkbox" data-set="showEnIpa" /> 音标</label>
       <label class="chk" data-lang="ko"><input type="checkbox" data-set="showKoRo" /> 罗马字</label>
       <label class="chk"><input type="checkbox" data-set="showZh" /> 中文</label>
+            <label class="chk" title="关闭后卡片翻面、提示条、按钮反馈等动效都改为瞬时切换"><input type="checkbox" data-set="motion" /> 界面动效</label>
     </div>
     <div class="seg small" data-lang="ja">
       <label><input type="radio" name="script" value="hiragana" data-set="kanaScript" /><span>注音：平假名</span></label>
@@ -238,8 +239,10 @@
       </div>
       <div class="pr-stage">
         <div id="pr-card" class="pr-card" tabindex="0" role="button" aria-label="练习卡片，点击翻面">
-          <div id="pr-front" class="pr-face pr-front"></div>
-          <div id="pr-back" class="pr-face pr-back" hidden></div>
+                  <div id="pr-inner" class="pr-inner">
+                    <div id="pr-front" class="pr-face pr-front"></div>
+                    <div id="pr-back" class="pr-face pr-back"></div>
+                  </div>
         </div>
         <div id="pr-empty" class="pr-empty muted pad" hidden></div>
       </div>

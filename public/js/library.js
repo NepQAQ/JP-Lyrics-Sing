@@ -10,6 +10,18 @@ import { cloudAudioReady, cacheSongAudio, cacheAllAudio, removeSongAudioCache } 
 const SOURCE_LABEL = { local: '本地', netease: '网易云', lrclib: 'LRCLIB', marumaru: 'Marumaru' };
 const LANG_LABEL = { ja: '日语', en: '英语', ko: '韩语' };
 
+let lastLibCount = null;
+
+/** 数量角标：仅在曲库变多时脉冲两次（有限次、不循环；动效关闭时 CSS 侧自动跳过）。 */
+function pulseCount(el) {
+  if (!el) return;
+  clearTimeout(pulseCount.timer);
+  el.classList.remove('count-pulse');
+  void el.offsetWidth;           // 同一个 class 连续触发时也能重新播放
+  el.classList.add('count-pulse');
+  pulseCount.timer = setTimeout(() => el.classList.remove('count-pulse'), 900);
+}
+
 export async function refreshLibrary() {
   try {
     state.songs = await api.songs();
@@ -28,7 +40,11 @@ function renderLibrary() {
   const list = $('#lib-list');
   const items = state.songs.filter(s => (!q || `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(q))
     && (!lang || s.lang === lang));
-  $('#lib-count').textContent = String(state.songs.length);
+  const count = state.songs.length;
+  const countEl = $('#lib-count');
+  countEl.textContent = String(count);
+  if (lastLibCount !== null && count > lastLibCount) pulseCount(countEl);
+  lastLibCount = count;
   renderCacheSummary();
   list.classList.toggle('filtering', !!(q || lang));
   if (!items.length) {

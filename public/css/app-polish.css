@@ -194,21 +194,22 @@
   /* 播放中：播放键呼吸光环，表达「正在播放」 */
   body.playing .play-btn { animation: jpls-playing-ring 1.9s ease-out infinite; }
 
-  /* 提示条：入场略带回弹 */
-  .toast { transition: opacity .2s ease, transform .3s cubic-bezier(.2, .9, .3, 1.12); }
+  /* 提示条：上浮 + 淡入 + 轻微放大，退场平滑淡出
+       （借鉴 Animation Handbook 的 toast-notification，MIT，见 THIRD-PARTY-NOTICES.md） */
+    .toast { transition: opacity .16s ease, transform .26s cubic-bezier(.22, 1, .36, 1); }
 }
 
-/* 按压反馈（仅触屏）：统一 0.96 缩放，与顶栏图标既有的反馈一致 */
-@media (hover: none) and (prefers-reduced-motion: no-preference) {
-  .btn { transition: background .15s, border-color .15s, transform .14s ease; }
-  .seg > button, .menu > button, .sr-item, .tool, .sw, .vb-star, .slash-chip,
-  .play-btn, .player-expand { transition: transform .14s ease; }
-  .player .icon-btn { transition: transform .14s ease, opacity .14s ease, background-color .16s ease; }
-
-  .btn:active, .seg > button:active, .menu > button:active, .sr-item:active,
-  .tool:active, .sw:active, .vb-star:active, .slash-chip:active { transform: scale(.96); }
-  .play-btn:active, .player-expand:active,
-  .player .icon-btn:active { transform: scale(.9); }
+  /* 按压反馈：主按钮与工具栏按钮统一 0.97、120ms 内的轻微缩小
+     （借鉴 Animation Handbook 的 button-press-scale，MIT，见 THIRD-PARTY-NOTICES.md）。
+     只动 transform，不改变任何按钮的盒模型，开关/复选框的布局不受影响。 */
+  @media (prefers-reduced-motion: no-preference) {
+    .btn { transition: background .15s, border-color .15s, transform .12s ease-out; }
+    .tool, .icon-btn, .seg > button, .menu > button, .sr-item, .slash-chip, .sw, .player-expand {
+      transition: transform .12s ease-out;
+    }
+    .btn:active, .tool:active, .icon-btn:active, .seg > button:active,
+    .menu > button:active, .sr-item:active, .slash-chip:active,
+    .sw:active, .player-expand:active { transform: scale(.97); }
 }
 
 /* ---------------------------------------------------------------------------
@@ -333,15 +334,18 @@ input[type=range].jpls::-moz-range-thumb {
 }
 .player-seek.is-drag .jpls-seek-tip:not([hidden]) { opacity: 1; translate: -50% -4px; }
 
-/* ---- 分段按钮（参考 Micro 的 Rubber Segment / Glide Select）----
+/* ---- 分段按钮（参考 Micro 的 Rubber Segment / Glide Select，
+ *      胶囊滑动手法借鉴 Animation Handbook 的 segmented-control，MIT，见 THIRD-PARTY-NOTICES.md）----
  * 选中态不再是每个按钮各自变色，而是一块胶囊在选项之间滑动。
- * 位置由 js/polish.js 写入（translate / width / height / top）。 */
+ * 位置由 js/polish.js 写入：translate 走过渡（只动 transform），尺寸即时写入不参与动画。
+ * 尺寸不定（各选项文字长短不一）时照样能用，最多是胶囊先换宽度再滑过去。 */
 .seg.jpls { position: relative; }
 .seg.jpls > button, .seg.jpls > label { position: relative; z-index: 1; }
 .seg.jpls > button.active, .seg.jpls > label input:checked + span { background: transparent; box-shadow: none; }
 .seg.jpls .jpls-thumb {
-  position: absolute; left: 0; top: 2px; width: 0; height: 0; border-radius: 7px;
-  background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 1px rgba(0, 0, 0, .03);
+  position: absolute; left: 0; top: 0; width: 0; height: 0; border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14), inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
   translate: 0 0; opacity: 0; pointer-events: none; z-index: 0;
 }
 .seg.jpls .jpls-thumb.from-right { transform-origin: 0 50%; }
@@ -379,11 +383,13 @@ input[type=range].jpls::-moz-range-thumb {
   .jpls-rv { transition: color .2s ease; }
   input[type=range].jpls:active ~ .jpls-rv { color: var(--accent); }
 
-  /* 分段按钮：胶囊弹性滑动；换方向时先拉伸再回位 */
+  /* 分段按钮：胶囊弹性滑动；换方向时先拉伸再回位
+       （借鉴 Animation Handbook 的 segmented-control：只动 transform / opacity，
+       位置由 js/polish.js 写入 translate，尺寸即时更新、不做 width 过渡） */
   .seg.jpls .jpls-thumb {
-    transition: translate .45s cubic-bezier(.3, 1.35, .4, 1), width .3s ease, height .2s ease, opacity .2s ease;
+      transition: translate .28s cubic-bezier(.25, .9, .3, 1), opacity .18s ease;
   }
-  .seg.jpls .jpls-thumb.is-moving { animation: jpls-seg-stretch .45s cubic-bezier(.3, 1.1, .4, 1); }
+    .seg.jpls .jpls-thumb.is-moving { animation: jpls-seg-stretch .3s cubic-bezier(.3, 1.1, .4, 1); }
   /* 首次定位（见 polish.js 的 no-anim）不做过渡 */
   .seg.jpls .jpls-thumb.no-anim { transition: none !important; animation: none !important; }
   /* 顶栏「歌词 / 学习 / 单词本」：要跟手，只做一次很快的滑动，不弹、不拉伸 */
@@ -414,12 +420,12 @@ input[type=range].jpls::-moz-range-thumb {
   .play-btn { transition: transform .5s cubic-bezier(.3, 1.9, .5, 1), background-color .2s ease, box-shadow .3s ease; }
   .play-btn:active { transform: scale(.86); transition-duration: .08s; }
 
-  /* 主要按钮（桌面）：悬停上浮，按下回落 */
-  .btn.primary { transition: background-color .15s, border-color .15s, transform .35s cubic-bezier(.3, 1.6, .5, 1), box-shadow .3s ease; }
+  /* 主要按钮（桌面）：悬停上浮，按下回落（按下/回弹都在 120ms 内完成） */
+    .btn.primary { transition: background-color .15s, border-color .15s, transform .12s ease-out, box-shadow .2s ease; }
   @media (hover: hover) {
     .btn.primary:hover { transform: translateY(-1px); box-shadow: 0 6px 16px var(--accent-soft); }
   }
-  .btn.primary:active { transform: scale(.97); transition-duration: .08s; }
+    .btn.primary:active { transform: scale(.97); }
 }
 
 @keyframes jpls-seg-stretch {
@@ -427,4 +433,43 @@ input[type=range].jpls::-moz-range-thumb {
   35% { scale: 1.28 .88; }
   100% { scale: 1 1; }
 }
+
+  /* ---------------------------------------------------------------------------
+   * 13. 角标脉冲（借鉴 Animation Handbook 的 badge-pulse，MIT，见 THIRD-PARTY-NOTICES.md）
+   *     只用在真正表示「有新增数量」的地方：曲库总数变多时脉冲两次，有限次、不循环；
+   *     动画结束停在 scale(1)，不会留下残余缩放。
+   * ------------------------------------------------------------------------- */
+  #lib-count { display: inline-block; }
+  @keyframes jpls-badge-pulse {
+    0% { transform: scale(1); }
+    18% { transform: scale(1.32); }
+    38% { transform: scale(1); }
+    58% { transform: scale(1.16); }
+    78%, 100% { transform: scale(1); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #lib-count.count-pulse { animation: jpls-badge-pulse .72s cubic-bezier(.3, 1, .4, 1) 1; }
+  }
+
+  /* ---------------------------------------------------------------------------
+   * 14. 动效总开关（兜底，纯 CSS）
+   *     ① 系统「减弱动态效果」；② 设置里关掉「界面动效」（<html class="motion-off">）。
+   *     两种情况都把所有过渡/动画压成瞬时，不依赖 JS 也能正确降级。
+   * ------------------------------------------------------------------------- */
+  @media (prefers-reduced-motion: reduce) {
+    :root *, :root *::before, :root *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+  }
+  :root.motion-off *, :root.motion-off *::before, :root.motion-off *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
 

@@ -59,6 +59,9 @@ export function toast(msg, { error = false, ms = 2600 } = {}) {
   el.textContent = msg;
   el.classList.toggle('error', !!error);
   el.hidden = false;
+    // hidden 元素没有「起始样式」，同一帧加 .show 不会触发过渡；先强制一次样式计算，
+    // 进场的上浮/淡入/微放大才会真的播放（已在显示时则是直接换文案）
+    void el.offsetWidth;
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {

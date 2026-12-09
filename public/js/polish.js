@@ -20,6 +20,10 @@
   if (document.body === null) return;
 
   var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    // 动效是否关闭：系统「减弱动态效果」，或设置里关掉「界面动效」（<html class="motion-off">）
+    function motionOff() {
+      return reduced || document.documentElement.classList.contains('motion-off');
+    }
   var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
 
   /* ---------------------------------------------------------------- 1. 入场 */
@@ -75,12 +79,12 @@
       thumb.classList.add('no-anim');
     }
     thumb.style.opacity = '1';
+        // 只让 translate 参与过渡；宽高即时写入，不做 width/height 动画
     thumb.style.width = item.offsetWidth + 'px';
     thumb.style.height = item.offsetHeight + 'px';
-    thumb.style.top = y + 'px';
-    thumb.style.translate = x + 'px 0';
+        thumb.style.translate = x + 'px ' + y + 'px';
     if (first) { void thumb.offsetWidth; thumb.classList.remove('no-anim'); }
-    if (changed && !reduced && !seg.classList.contains('app-tabs')) {
+        if (changed && !motionOff() && !seg.classList.contains('app-tabs')) {
       thumb.classList.remove('is-moving', 'from-right', 'from-left');
       void thumb.offsetWidth;
       thumb.classList.add('is-moving', dir < 0 ? 'from-left' : 'from-right');

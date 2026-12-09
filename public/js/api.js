@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS = {
   volume: 1.0,              // 音量（0~1）
   muted: false,             // 静音（volume 保留原值，取消静音恢复）
   applySameLines: true,     // 编辑一行时同步到本曲相同歌词行
+  motion: true,             // 界面动效（关掉后与系统「减弱动态效果」走同一套静态路径）
   voice: 'cn-default',
   fontScale: 1.0,          // 全局字号倍率（所有行统一缩放）
   // 分行字号（独立调整、单独持久化）：日语栈 + 英语栈 + 韩语栈 + 中文

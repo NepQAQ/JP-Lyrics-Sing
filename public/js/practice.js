@@ -10,6 +10,7 @@ import { highlightForm, jumpToLine } from './line-jump.js';
 import { loadConfig, openAiSettings } from './ai.js';
 import { requestWordAnalysis, requestWordMeaning } from './ai-client.js';
 import { canFillMeaning, sourceLabel } from './ai-word-core.js';
+import { FLIP_MS, motionDelay, prefersReducedMotion } from './motion.js';
 
 const ps = {
   entries: [],
@@ -129,7 +130,7 @@ function prev() {
 function flip() {
   if (!cur()) return;
   ps.flipped = !ps.flipped;
-  render();
+  render({ animate: true });
 }
 
 function updateProgress() {
@@ -142,23 +143,52 @@ function updateProgress() {
   $('#pr-prev').disabled = ps.idx <= 0;
 }
 
-function render() {
+function render(opts = {}) {
   const e = cur();
   const front = $('#pr-front');
   const back = $('#pr-back');
   const card = $('#pr-card');
   updateProgress();
-  if (!e) { front.replaceChildren(); back.replaceChildren(); return; }
-  card.classList.toggle('flipped', ps.flipped);
+  if (!e) {
+    front.replaceChildren();
+    back.replaceChildren();
+    card.classList.remove('flipped');
+    return;
+  }
 
   front.replaceChildren(
     h('div', { class: 'pr-word', lang: 'ja', html: rubyAllHTML(e.t, e.k, script(), escapeHTML) }),
     h('div', { class: 'pr-hint muted small', text: '点击卡片 / 空格 翻面' }),
   );
   back.replaceChildren(...backParts(e));
-  front.hidden = ps.flipped;
-  back.hidden = !ps.flipped;
-    refreshAiBox();
+  applyFaces(card, front, back, !!opts.animate);
+  refreshAiBox();
+}
+
+  /** 动效时长：关掉「界面动效」或系统要求减弱动态效果时直接返回 0（瞬时切换）。 */
+function flipMs() {
+  return motionDelay(FLIP_MS, { setting: state.settings.motion, reduce: prefersReducedMotion() });
+}
+
+/**
+   * 同步翻面状态。两面始终留在布局里（背面靠 3D 旋转的 backface-visibility 遮住，
+   * 什么时候收起交给 CSS 的 visibility 延迟），所以卡片高度恒取较高的一面、翻面不跳动；
+   * aria-hidden 跟着状态走，读屏软件只会读到当前这一面。
+   * 连续快速点击时只改 .flipped，rotateY 过渡会从中途的角度平滑折返，不会错位。
+ */
+function applyFaces(card, front, back, animate) {
+  const want = ps.flipped;
+  const ms = animate ? flipMs() : 0;
+  front.setAttribute('aria-hidden', String(want));
+  back.setAttribute('aria-hidden', String(!want));
+    if (!ms) card.classList.add('no-flip');
+    // 内容刚被 replaceChildren 重建，先让浏览器落一次样式，rotateY 的过渡才会真正播放
+    void card.offsetWidth;
+    card.classList.toggle('flipped', want);
+  if (!ms) {
+    void card.offsetWidth;
+    card.classList.remove('no-flip');
+  }
 }
 
 function speakButton(text) {

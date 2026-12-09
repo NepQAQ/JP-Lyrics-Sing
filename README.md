@@ -266,6 +266,9 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 - **英语音标**：[CMUdict](https://github.com/cmusphinx/cmudict)（CMU 发音词典，公有领域 / public domain），经 `scripts/build-cmudict.mjs` 压缩为 `public/dict/cmudict.gz`，ARPAbet→IPA 转换见 `public/js/ipa.js`。
 - **韩语罗马字**：按韩国国立国语院「国语罗马字表记法」（Revised Romanization of Korean）规则实现，纯算法无词典资产，见 `public/js/korean.js`。
 - **NCM 还原**：算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js)，AES 实现使用 [aes-js 3.1.2](https://github.com/ricmoo/aes-js/tree/v3.1.2)，均为 MIT；完整版权和许可文本见 `public/lib/NCM-LICENSES.txt`。
+- **界面动效**：卡片 3D 翻面、提示条、按钮按下反馈、角标脉冲、分段控件指示块借鉴自
+  [Animation Handbook](https://github.com/matinmonshizadeh/animation-handbook)（MIT，Copyright (c) 2026 Matin Monshizadeh），
+  仅借鉴思路与 CSS 手法并重写适配本项目；完整许可原文与逐条对应关系见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
 - **歌词 / 翻译 / TTS 服务**：LRCLIB、PetitLyrics、marumaru-x.com、MyMemory、百度 / 有道 / VOICEVOX / Google TTS，见上文「第三方服务一览」。
 
 ## Marumaru 搜索离线索引

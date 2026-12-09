@@ -9,7 +9,8 @@ export async function syncVocabScopes() {
     const select = $(id);
     const value = select.value;
     select.replaceChildren(
-      ...[['song', '当前歌曲'], ['all', '全部歌曲'], ['starred', '收藏的单词'], ['mistakes', '错题本']]
+      ...[['song', '当前歌曲'], ['all', '全部歌曲'], ['starred', '收藏的单词'], ['mistakes', '错题本'], ['studied', '学过的词'],
+        ...(id === '#vb-scope' ? [['excluded', '已移除的词（恢复）']] : [])]
         .map(([value, text]) => h('option', { value, text })),
       ...vocabCollections.map(c => h('option', { value: `collection:${c.id}`, text: `词库：${c.name}` })));
     select.value = [...select.options].some(o => o.value === value) ? value : 'all';

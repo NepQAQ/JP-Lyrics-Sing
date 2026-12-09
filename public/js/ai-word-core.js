@@ -1,5 +1,8 @@
 // 「AI 补全释义」与「AI 单词讲解」的纯逻辑：提示词、载荷、结果校验。
 // 只做数据转换，不碰 DOM / 网络，便于单测。
+import { toHiraStr } from './vocab-core.js';
+
+export const ANALYSIS_CACHE_VERSION = 1;
 
 export const MAX_MEANING_LEN = 40;
 const ERROR_LIKE = /^(error|err|undefined|null|nan|n\/a|暂无|未知|无释义|没有释义)$/i;
@@ -126,4 +129,17 @@ export function normalizeAnalysis(obj) {
   };
   const ok = !!(data.pos || data.meaning || data.usages.length || data.tip || data.nuance);
   return ok ? { ok: true, data } : { ok: false, reason: 'AI 没有给出可用的讲解内容' };
+}
+
+export function makeAnalysisCache(entry, data) {
+  const result = normalizeAnalysis(data);
+  if (!result.ok) throw new Error(result.reason);
+  return { version: ANALYSIS_CACHE_VERSION, kana: toHiraStr(String(entry.k || '').trim()), data: result.data };
+}
+
+export function cachedWordAnalysis(entry) {
+  const cache = entry?.analysis;
+  if (cache?.version !== ANALYSIS_CACHE_VERSION || cache.kana !== toHiraStr(String(entry.k || '').trim())) return null;
+  const result = normalizeAnalysis(cache.data);
+  return result.ok ? result.data : null;
 }

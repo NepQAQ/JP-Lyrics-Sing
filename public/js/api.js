@@ -6,6 +6,7 @@
 import { cleanLine } from './state.js';
 import { sleep, downloadText, bus } from './util.js';
 import { buildVocab } from './vocab-core.js';
+import { makeAnalysisCache } from './ai-word-core.js';
 import { detectLyricLang } from './langdetect.js';
 import { searchIndex, buildResultUrl } from './mmaru-index.js';
 
@@ -533,7 +534,7 @@ async function setOrder(ids) {
 // =============================================================== 单词本（纯客户端整理，笔记随设置云同步）
 
 /** 整理单词：songId 省略或 'all' 时覆盖全部歌曲。释义 / 收藏笔记按词面合并（跨歌曲共享）。 */
-async function vocab(songId) {
+async function vocab(songId, { includeExcluded = false } = {}) {
   const rows = await idbGetAll('songs');
   const order = readSettings().songOrder;
   const pos = new Map((order || []).map((id, i) => [id, i]));
@@ -546,7 +547,9 @@ async function vocab(songId) {
     title: s.title,
     lines: (s.lines || []).map(cleanLine),
   }));
-  const entries = buildVocab(songsIn, readSettings().vocabNotes || {}, 3, { includeSaved: !target || target === 'all' });
+  const entries = buildVocab(songsIn, readSettings().vocabNotes || {}, 3, {
+    includeSaved: !target || target === 'all', includeExcluded,
+  });
   return { entries };
 }
 
@@ -559,11 +562,15 @@ async function saveVocabNotes(items) {
     if (!key) continue;
     if (it.collectionIds !== undefined && !Array.isArray(it.collectionIds)) throw new Error('词库选择无效');
     if (it.collectionIds?.some(id => !settings.vocabCollections.some(c => c.id === id))) throw new Error('所选词库不存在，请重新选择');
+    if (it.studiedAt !== undefined && (!Number.isFinite(it.studiedAt) || it.studiedAt < 0)) throw new Error('学习时间无效');
     const old = notes[key] || {};
+    const keepMeaning = it.source === 'ai' && (old.source === 'user' || !!old.meaning?.trim());
+    const updatedAt = Math.max(Date.now(), (Number(old.updatedAt) || 0) + 1);
     const next = {
       kana: it.kana !== undefined ? String(it.kana || '') : (old.kana || ''),
-      meaning: it.meaning !== undefined ? String(it.meaning || '') : (old.meaning || ''),
-      source: it.source !== undefined ? String(it.source || '') : (old.source || ''),
+      meaning: !keepMeaning && it.meaning !== undefined ? String(it.meaning || '') : (old.meaning || ''),
+      source: !keepMeaning && it.source !== undefined ? String(it.source || '') : (old.source || ''),
+      meaningAt: !keepMeaning && (it.meaning !== undefined || it.source !== undefined) ? updatedAt : (old.meaningAt || 0),
       note: it.note !== undefined ? String(it.note || '') : (old.note || ''),
       starred: it.starred !== undefined ? !!it.starred : !!old.starred,
       collectionIds: it.collectionIds !== undefined
@@ -572,12 +579,29 @@ async function saveVocabNotes(items) {
       mistake: it.mistake !== undefined ? !!it.mistake : !!old.mistake,
       mistakeCount: (old.mistakeCount || 0) + (it.mistake === true ? 1 : 0),
       romaji: it.romaji !== undefined ? String(it.romaji || '') : (old.romaji || ''),
-      updatedAt: Math.max(Date.now(), (Number(old.updatedAt) || 0) + 1),
+      studiedAt: it.studiedAt !== undefined ? it.studiedAt : (old.studiedAt || 0),
+      excluded: it.excluded !== undefined ? !!it.excluded : !!old.excluded,
+      excludedAt: it.excluded !== undefined ? updatedAt : (old.excludedAt || 0),
+      analysis: it.analysis !== undefined
+        ? (it.analysis === null ? null : makeAnalysisCache({ k: it.kana ?? old.kana }, it.analysis.data))
+        : (old.analysis || null),
+      analysisAt: it.analysis !== undefined ? updatedAt : (old.analysisAt || 0),
+      updatedAt,
     };
     notes[key] = next;
   }
   await saveSettings({ vocabNotes: notes });
   return { ok: true };
+}
+
+async function markVocabStudied(entry) {
+  const surface = String(entry?.t || '').trim();
+  if (!surface) throw new Error('无法记录空单词');
+  const note = readSettings().vocabNotes?.[surface];
+  if (note?.excluded || note?.studiedAt) return { studiedAt: note.studiedAt || 0 };
+  const studiedAt = Date.now();
+  await saveVocabNotes([{ surface, kana: entry.k, romaji: entry.r, studiedAt }]);
+  return { studiedAt };
 }
 
 async function createVocabCollection(name) {
@@ -1478,6 +1502,7 @@ export const api = {
   setOrder,
   vocab,
   saveVocabNotes,
+  markVocabStudied,
   createVocabCollection,
   song,
   createSong,

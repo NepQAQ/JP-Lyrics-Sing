@@ -130,11 +130,11 @@ export function stopSpeech() {
 
 export async function speak(text, { lang = 'ja', onStatus = (m, e) => setStatus(m, { error: e }) } = {}) {
   const src = String(text || '').trim();
-  if (!src) return;
+  if (!src) return false;
   stopSpeech();
   const id = runId;
   for (const chunk of chunks(src, 120, lang)) {
-    if (id !== runId) return;
+    if (id !== runId) return false;
     let ok = false;
     for (const p of await providers(chunk, lang)) {
       try {
@@ -143,16 +143,17 @@ export async function speak(text, { lang = 'ja', onStatus = (m, e) => setStatus(
         ok = true;
         break;
       } catch {
-        if (id !== runId) return;
+        if (id !== runId) return false;
       }
     }
     if (!ok) {
       try { await speakBrowser(chunk, id, lang); } catch (e) {
-        if (id !== runId) return;
+        if (id !== runId) return false;
         onStatus(lang === 'ja' ? '朗读失败：在线语音与浏览器日语语音都不可用' : '朗读失败：在线语音与浏览器语音都不可用', true);
-        return;
+        return false;
       }
     }
   }
   if (id === runId) onStatus('');
+  return id === runId;
 }

@@ -69,7 +69,7 @@ export function stripParticles(t, k, r) {
  * 决定「按出现顺序」的排序）；notes: { [词面]: {meaning, source, note, starred} }（跨歌曲共享）。
  * 返回 entries: [{t, k, r, forms, count, songs, examples, altReadings, edited, meaning, meaningSource, note, starred}]。
  */
-export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = false } = {}) {
+export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = false, includeExcluded = false } = {}) {
   const entries = new Map();
   for (const song of songs || []) {
     const sid = song?.id;
@@ -111,7 +111,7 @@ export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = 
     }
   }
   for (const [t, n] of Object.entries(notes || {})) {
-    if (includeSaved && !entries.has(t) && (n.starred || n.mistake || n.collectionIds?.length)) {
+    if (includeSaved && !entries.has(t) && (n.starred || n.mistake || n.collectionIds?.length || n.studiedAt || n.excluded)) {
       entries.set(t, { t, k: n.kana || '', r: n.romaji || '', forms: [], count: 0,
         songs: [], examples: [], readings: {}, edited: false });
     }
@@ -124,6 +124,7 @@ export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = 
     if (keys.length && !e.k) e.k = keys.reduce((a, b) => (readings[b] > readings[a] ? b : a));
     e.altReadings = keys.filter((k) => k !== e.k);
     const n = (notes && notes[e.t]) || {};
+    if (n.excluded && !includeExcluded) continue;
     e.meaning = n.meaning || '';
     e.meaningSource = n.source || '';
     e.note = n.note || '';
@@ -131,12 +132,18 @@ export function buildVocab(songs, notes = {}, maxExamples = 3, { includeSaved = 
     e.collectionIds = Array.isArray(n.collectionIds) ? [...n.collectionIds] : [];
     e.mistake = !!n.mistake;
     e.mistakeCount = n.mistakeCount || 0;
+    e.studiedAt = n.studiedAt || 0;
+    e.excluded = !!n.excluded;
+    e.analysis = n.analysis || null;
     out.push(e);
   }
   return out;
 }
 
 export function filterVocabScope(entries, scope) {
+  if (scope === 'excluded') return entries.filter(e => e.excluded);
+  entries = entries.filter(e => !e.excluded);
+  if (scope === 'studied') return entries.filter(e => e.studiedAt);
   if (scope === 'starred') return entries.filter(e => e.starred);
   if (scope === 'mistakes') return entries.filter(e => e.mistake);
   if (scope.startsWith('collection:')) return entries.filter(e => e.collectionIds?.includes(scope.slice(11)));

@@ -107,6 +107,16 @@ function syncThemeMenu() {
 }
 
 // ---------------------------------------------------------------- 播放条收起/展开
+function setPlayerCollapsed(collapsed) {
+  document.documentElement.classList.toggle('player-collapsed', collapsed);
+  try {
+    if (collapsed) localStorage.setItem('jls-player-collapsed', '1');
+    else localStorage.removeItem('jls-player-collapsed');
+  } catch (error) {
+    toast(`播放条偏好保存失败：${error.message}`, { error: true });
+  }
+}
+
 function initPlayerBar() {
   const root = document.documentElement;
   const player = document.querySelector('.player');
@@ -117,15 +127,8 @@ function initPlayerBar() {
   const offset = document.querySelector('.player .offset');
   const ellipsis = $('#btn-player-ellipsis');
   const extra = document.querySelector('.player-extra');
-  const apply = (collapsed) => root.classList.toggle('player-collapsed', collapsed);
-  $('#btn-player-collapse').addEventListener('click', () => {
-    localStorage.setItem('jls-player-collapsed', '1');
-    apply(true);
-  });
-  $('#btn-player-expand').addEventListener('click', () => {
-    localStorage.removeItem('jls-player-collapsed');
-    apply(false);
-  });
+  $('#btn-player-collapse').addEventListener('click', () => setPlayerCollapsed(true));
+  $('#btn-player-expand').addEventListener('click', () => setPlayerCollapsed(false));
 
   // 竖屏默认收起辅助控制；横屏仍按可用宽度选择单行或收起布局。
   const mq = window.matchMedia('(max-width: 720px)');
@@ -413,7 +416,11 @@ function setAppMode(mode) {
   state.appMode = mode;
   document.body.dataset.app = mode;
   $$('button[data-app]').forEach(b => b.classList.toggle('active', b.dataset.app === mode));
-  if (mode === 'practice') { stopSpeech(); openPractice().catch(error => toast(`练习加载失败：${error.message}`, { error: true })); }
+  if (mode === 'practice') {
+    setPlayerCollapsed(true);
+    stopSpeech();
+    openPractice().catch(error => toast(`练习加载失败：${error.message}`, { error: true }));
+  }
   if (mode === 'vocab') openVocab().catch(error => toast(`单词本加载失败：${error.message}`, { error: true }));
 }
 

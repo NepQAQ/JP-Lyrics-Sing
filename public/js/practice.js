@@ -8,8 +8,8 @@ import { speak, stopSpeech, VOICES } from './tts.js';
 import { createDeck } from './quiz-core.js';
 import { highlightForm, jumpToLine } from './line-jump.js';
 import { loadConfig, openAiSettings } from './ai.js';
-import { requestWordAnalysis, requestWordMeaning } from './ai-client.js';
-import { canFillMeaning, sourceLabel } from './ai-word-core.js';
+import { getWordAnalysis, requestWordMeaning } from './ai-client.js';
+import { canFillMeaning, sourceLabel, cachedWordAnalysis } from './ai-word-core.js';
 import { FLIP_MS, motionDelay, prefersReducedMotion } from './motion.js';
 import { filterVocabScope } from './vocab-core.js';
 import { syncVocabScopes, openWordCollections } from './vocab-lists.js';
@@ -79,7 +79,8 @@ function restart() {
   ps.history = [];
   ps.idx = -1;
   if (!ps.entries.length) {
-    setEmpty(ps.scope === 'mistakes' ? '错题本为空。练习时点击「记不住」或按 M 可加入错题。'
+    setEmpty(ps.scope === 'studied' ? '还没有学习记录。展示练习卡片或成功朗读单词后，会自动加入这里。'
+      : ps.scope === 'mistakes' ? '错题本为空。练习时点击「记不住」或按 M 可加入错题。'
       : ps.scope.startsWith('collection:') || ps.scope === 'starred' ? '这里还没有单词。可在单词本点击 ☆ 收藏并选择词库。'
       : '这个词表里还没有可练习的单词（歌词分析完成后会自动出现）。');
     setStatus('');
@@ -135,6 +136,7 @@ function next() {
   }
   ps.flipped = false;
   render();
+  if (state.appMode === 'practice') recordStudied(cur());
 }
 
 function prev() {
@@ -219,6 +221,7 @@ function render(opts = {}) {
   const card = $('#pr-card');
   $('#pr-review').hidden = !e;
   $('#pr-wrong').disabled = ps.saving || !e;
+  $('#pr-remove').disabled = ps.saving || !e;
   $('#pr-known').disabled = ps.saving || !e?.mistake;
   $('#pr-wrong').textContent = e?.mistake ? `再次记不住（已错 ${e.mistakeCount || 1} 次）` : '记不住 · 加入错题本';
   updateProgress();
@@ -236,6 +239,32 @@ function render(opts = {}) {
   back.replaceChildren(...backParts(e));
   applyFaces(card, front, back, !!opts.animate);
   refreshAiBox();
+}
+
+function recordStudied(entry) {
+  if (!entry || entry.studiedAt || entry.excluded) return;
+  api.markVocabStudied(entry).then(({ studiedAt }) => { entry.studiedAt = studiedAt; })
+    .catch(error => toast(`学习记录保存失败：${error.message}`, { error: true }));
+}
+
+async function removeWord() {
+  const entry = cur();
+  if (!entry || ps.saving || ps.loading || swipeLock) return;
+  if (!confirm(`将「${entry.t}」移出单词本？所有歌曲的单词本和练习都将隐藏此词，歌词不受影响。可在单词本「已移除的词」中恢复。`)) return;
+  ps.saving = true;
+  render();
+  try {
+    await api.saveVocabNotes([{ surface: entry.t, kana: entry.k, romaji: entry.r, excluded: true }]);
+    ps.entries = ps.entries.filter(e => e.t !== entry.t);
+    restart();
+    bus.emit('vocab:notes-changed', { source: 'practice' });
+    toast('已移出单词本，可在「已移除的词」中恢复');
+  } catch (error) {
+    toast(`移除失败：${error.message}`, { error: true });
+  } finally {
+    ps.saving = false;
+    render();
+  }
 }
 
 async function markMistake(mistake) {
@@ -287,9 +316,9 @@ function applyFaces(card, front, back, animate) {
   }
 }
 
-function speakButton(text) {
+function speakButton(text, entry) {
   const btn = h('button', { type: 'button', class: 'btn small ghost pr-say', text: '🔊 朗读', title: '朗读' });
-  btn.addEventListener('click', (ev) => { ev.stopPropagation(); speak(text); });
+  btn.addEventListener('click', async (ev) => { ev.stopPropagation(); if (await speak(text)) recordStudied(entry); });
   return btn;
 }
 
@@ -310,7 +339,7 @@ function backParts(e) {
   return [
     h('div', { class: 'pr-head' },
       h('span', { class: 'pr-word-sm', lang: 'ja', html: wordFuriganaHTML(e, script(), escapeHTML) }),
-      speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t))),
+      speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t), e)),
     h('div', { class: 'pr-reads' },
       h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
       h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
@@ -332,10 +361,11 @@ function aiMeaningButton(e) {
     btn.textContent = '生成中…';
     try {
       const text = await requestWordMeaning(cfg, e);
-            if (!canFillMeaning(e)) { render(); return; }
-      e.meaning = text;
-      e.meaningSource = 'ai';
+      if (!canFillMeaning(e)) { render(); return; }
       await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
+      const note = (await api.settings()).vocabNotes[e.t];
+      e.meaning = note.meaning;
+      e.meaningSource = note.source;
       render();
     } catch (err) {
       toast('AI 释义失败：' + err.message, { error: true });
@@ -348,7 +378,7 @@ function aiMeaningButton(e) {
 
 function analysisBox(e) {
   const box = h('div', { class: 'pr-ai-body' });
-  const cached = ps.analysis.get(e.t);
+  const cached = ps.analysis.get(analysisKey(e)) || { data: cachedWordAnalysis(e) };
   if (cached?.loading) {
     box.append(h('div', { class: 'muted small', text: 'AI 正在分析…' }));
     return box;
@@ -356,7 +386,7 @@ function analysisBox(e) {
   if (cached?.error) {
     box.append(
       h('div', { class: 'error small', text: cached.error }),
-      analysisButton(e, '重新分析'),
+      analysisButton(e, '重试（优先复用缓存）'),
     );
     return box;
   }
@@ -376,7 +406,8 @@ function analysisBox(e) {
     }
     if (d.nuance) box.append(row('区别', d.nuance));
     if (d.tip) box.append(row('记忆', d.tip));
-    box.append(analysisButton(e, '重新分析'));
+    box.append(h('div', { class: 'muted small', text: '已保存到本机；开启云同步后可跨设备复用。讲解沿用首次生成的上下文。' }),
+      analysisButton(e, '重新分析（消耗 Token）', true));
     return box;
   }
   box.append(analysisButton(e, 'AI 分析'));
@@ -389,25 +420,31 @@ function row(label, value) {
     h('div', { class: 'pr-ai-value' }, typeof value === 'string' ? document.createTextNode(value) : value));
 }
 
-function analysisButton(e, text) {
+const analysisKey = e => JSON.stringify([e.t, e.k || '']);
+
+function analysisButton(e, text, refresh = false) {
   const btn = h('button', { type: 'button', class: 'btn small ai-btn', text });
-  btn.addEventListener('click', (ev) => { ev.stopPropagation(); analyze(e); });
+  btn.addEventListener('click', (ev) => { ev.stopPropagation(); return analyze(e, refresh); });
   return btn;
 }
 
-async function analyze(e) {
+async function analyze(e, refresh = false) {
+  if (refresh && !confirm('重新分析会再次调用 AI 并消耗 Token，替换已保存的讲解。继续吗？')) return;
   const cfg = aiConfigOrGuide();
   if (!cfg) return;
-  if (ps.analysis.get(e.t)?.loading) return;
-  ps.analysis.set(e.t, { loading: true });
+  const key = analysisKey(e);
+  if (ps.analysis.get(key)?.loading) return;
+  ps.analysis.set(key, { loading: true });
   if (cur() === e) refreshAiBox();
   try {
-    const data = await requestWordAnalysis(cfg, e);
-    ps.analysis.set(e.t, { data });
+    const data = await getWordAnalysis(cfg, e, { refresh });
+    const note = (await api.settings()).vocabNotes?.[e.t];
+    Object.assign(e, { analysis: note?.analysis, meaning: note?.meaning || e.meaning, meaningSource: note?.source || e.meaningSource });
+    ps.analysis.set(key, { data });
   } catch (err) {
-    ps.analysis.set(e.t, { error: 'AI 分析失败：' + err.message });
+    ps.analysis.set(key, { error: 'AI 分析或保存失败：' + err.message });
   } finally {
-    if (cur() === e) refreshAiBox();
+    if (cur() === e) render();
   }
 }
 
@@ -445,6 +482,7 @@ export function initPractice() {
   $('#pr-collect').addEventListener('click', () => {
     if (cur()) openWordCollections(cur()).catch(error => toast(error.message, { error: true }));
   });
+  $('#pr-remove').addEventListener('click', removeWord);
   $('#pr-restart').addEventListener('click', () => { if (ps.entries.length) restart(); else loadPracticeVocab(); });
   $('#pr-scope').addEventListener('change', (ev) => { ps.scope = ev.target.value; cancelNavigation(); return loadPracticeVocab(); });
   document.addEventListener('keydown', (ev) => {
@@ -464,4 +502,5 @@ export function initPractice() {
   bus.on('vocab:notes-changed', ({ source } = {}) => {
     if (source !== 'practice' && state.appMode === 'practice') loadPracticeVocab();
   });
+  bus.on('cloud:config-applied', () => ps.analysis.clear());
 }

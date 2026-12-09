@@ -65,3 +65,25 @@ test('旧收藏兼容，错题/自建词库筛选，保存词条不随源歌曲�
   assert.equal(entries.length, 2);
   assert.deepEqual(buildVocab([], notes), []); // 当前歌曲范围不能混入其它歌曲的收藏
 });
+
+test('学习记录只保存一次，删除词跨歌隐藏且释义更新不会复活，可显式恢复', async () => {
+  const word = { t: '風', k: 'かぜ', r: 'kaze' };
+  const first = await api.markVocabStudied(word);
+  const note = (await api.settings()).vocabNotes['風'];
+  assert.ok(first.studiedAt > 0);
+  assert.deepEqual(await api.markVocabStudied(word), first);
+  assert.equal((await api.settings()).vocabNotes['風'].updatedAt, note.updatedAt);
+  const songs = [{ id: 'a', lines: [{ words: [word] }] }, { id: 'b', lines: [{ words: [word] }] }];
+  assert.equal(filterVocabScope(buildVocab(songs, { '風': note }), 'studied').length, 1);
+  await api.saveVocabNotes([{ surface: '風', excluded: true }]);
+  await api.saveVocabNotes([{ surface: '風', meaning: '风', source: 'user' }]);
+  const removed = (await api.settings()).vocabNotes;
+  assert.deepEqual(buildVocab(songs, removed), []);
+  const excluded = buildVocab([], removed, 3, { includeSaved: true, includeExcluded: true });
+  assert.equal(filterVocabScope(excluded, 'excluded').length, 1);
+  assert.equal(filterVocabScope(excluded, 'studied').length, 0);
+  await api.markVocabStudied(word);
+  assert.equal((await api.settings()).vocabNotes['風'].excluded, true);
+  await api.saveVocabNotes([{ surface: '風', excluded: false }]);
+  assert.equal(buildVocab(songs, (await api.settings()).vocabNotes).length, 1);
+});

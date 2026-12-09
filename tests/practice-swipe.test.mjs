@@ -25,6 +25,7 @@ const elements = new Map([
   '#pr-scope', '#pr-empty', '#pr-card', '#pr-front', '#pr-back', '#pr-status',
   '#pr-progress', '#pr-prev', '#pr-next', '#pr-restart', '#pr-voice',
   '#vb-scope', '#pr-review', '#pr-wrong', '#pr-known', '#pr-collect',
+  '#pr-remove',
 ].map(id => [id, new Element()]));
 const documentListeners = {};
 globalThis.Node = Element;
@@ -47,11 +48,17 @@ api.saveVocabNotes = async items => {
   if (saveError) throw saveError;
   for (const { surface, ...patch } of items) notes[surface] = { ...notes[surface], ...patch };
 };
+api.markVocabStudied = async entry => {
+  if (saveError) throw saveError;
+  if (!notes[entry.t]?.excluded) notes[entry.t] = { ...notes[entry.t], studiedAt: 1 };
+  return { studiedAt: notes[entry.t]?.studiedAt || 0 };
+};
+globalThis.confirm = () => true;
 api.vocab = async () => ({ entries: [
   { t: '例', k: 'れい', count: 10 },
   { t: '声', k: 'こえ', count: 5 },
   { t: '空', k: 'そら', count: 3 },
-].map(e => ({ ...e, ...notes[e.t] })) });
+].map(e => ({ ...e, ...notes[e.t] })).filter(e => !e.excluded) });
 initPractice();
 const card = elements.get('#pr-card');
 const progress = () => elements.get('#pr-progress').textContent;
@@ -65,6 +72,7 @@ beforeEach(async () => {
   state.appMode = 'practice';
   notes = {};
   saveError = null;
+  globalThis.confirm = () => true;
   reduced = false;
   await elements.get('#pr-scope').listeners.change({ target: { value: 'song' } });
   await openPractice();
@@ -170,9 +178,10 @@ test('记不住加入错题范围，掌握后移出且空卡片正确隐藏', as
 });
 
 test('错题保存失败不伪造成功状态', async () => {
+  const before = structuredClone(notes);
   saveError = new Error('storage full');
   await elements.get('#pr-wrong').listeners.click();
-  assert.deepEqual(notes, {});
+  assert.deepEqual(notes, before);
   assert.equal(elements.get('#pr-known').disabled, true);
   assert.equal(elements.get('#pr-wrong').disabled, false);
 });
@@ -191,10 +200,60 @@ test('快速切换词表时忽略先前较慢的读取结果', async t => {
 });
 
 test('M 快捷键加入错题，输入框和长按重复事件不会误标', async () => {
+  const before = structuredClone(notes);
   documentListeners.keydown({ key: 'm', target: { tagName: 'INPUT' }, preventDefault() {} });
   documentListeners.keydown({ key: 'm', repeat: true, preventDefault() {} });
-  assert.deepEqual(notes, {});
+  assert.deepEqual(notes, before);
   documentListeners.keydown({ key: 'M', preventDefault() {} });
   await Promise.resolve();
   assert.equal(Object.values(notes).filter(n => n.mistake).length, 1);
+});
+
+test('已展示的练习词自动进入学过范围，取消移除不会更改数据', async () => {
+  assert.ok(Object.values(notes).some(n => n.studiedAt));
+  await elements.get('#pr-scope').listeners.change({ target: { value: 'studied' } });
+  assert.equal(card.hidden, false);
+  const before = structuredClone(notes);
+  globalThis.confirm = () => false;
+  await elements.get('#pr-remove').listeners.click();
+  assert.deepEqual(notes, before);
+});
+
+test('卡片移除词语后重抽和重新打开都不再出现，失败则保留', async () => {
+  saveError = new Error('storage full');
+  await elements.get('#pr-remove').listeners.click();
+  assert.equal(Object.values(notes).some(n => n.excluded), false);
+  saveError = null;
+  await elements.get('#pr-remove').listeners.click();
+  const removed = Object.keys(notes).find(t => notes[t].excluded);
+  assert.ok(removed);
+  await openPractice();
+  assert.equal((await api.vocab()).entries.some(e => e.t === removed), false);
+});
+
+test('AI 简短释义保存失败后不会在卡片内伪装成已保存', async t => {
+  const original = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, sessionStorage: globalThis.sessionStorage };
+  t.after(() => Object.assign(globalThis, original));
+  globalThis.localStorage = { getItem: () => null };
+  globalThis.sessionStorage = { getItem: () => 'test-only-key' };
+  globalThis.fetch = async () => ({ ok: true, text: async () => JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ meaning: '测试释义' }) } }],
+  }) });
+  const findMeaningButton = node => {
+    if (node?.textContent === 'AI 释义') return node;
+    for (const child of node?.children || []) {
+      const found = findMeaningButton(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  const button = findMeaningButton(elements.get('#pr-back'));
+  assert.ok(button);
+  saveError = new Error('storage full');
+  await button.listeners.click({ stopPropagation() {} });
+  assert.equal(button.disabled, false);
+  card.listeners.click();
+  card.listeners.click();
+  assert.ok(findMeaningButton(elements.get('#pr-back')));
+  assert.equal(Object.values(notes).some(n => n.meaning === '测试释义'), false);
 });

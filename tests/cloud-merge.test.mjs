@@ -130,6 +130,22 @@ test('mergeConfig：词库按 ID 合并，词条按更新时间合并并保留�
   assert.equal(mergeConfig(remote, local).vocabNotes['風'].mistake, false);
 });
 
+test('mergeConfig：较新的自动学习记录不会复活已移除词或丢失 AI 缓存，显式恢复仍生效', () => {
+  const analysis = { version: 1, kana: 'かぜ', data: { meaning: '风' } };
+  const removed = { vocabNotes: { '風': { excluded: true, excludedAt: 200, analysis, analysisAt: 200,
+    meaning: '风', source: 'ai', meaningAt: 200, updatedAt: 200 } } };
+  const studying = { vocabNotes: { '風': { excluded: false, studiedAt: 300, updatedAt: 300 } } };
+  for (const merged of [mergeConfig(removed, studying), mergeConfig(studying, removed)]) {
+    assert.equal(merged.vocabNotes['風'].excluded, true);
+    assert.equal(merged.vocabNotes['風'].studiedAt, 300);
+    assert.deepEqual(merged.vocabNotes['風'].analysis, analysis);
+    assert.equal(merged.vocabNotes['風'].meaning, '风');
+  }
+  const restored = { vocabNotes: { '風': { excluded: false, excludedAt: 400, updatedAt: 400 } } };
+  assert.equal(mergeConfig(removed, restored).vocabNotes['風'].excluded, false);
+  assert.equal(mergeConfig(restored, removed).vocabNotes['風'].excluded, false);
+});
+
 // ---------------------------------------------------------------- parseJsonSafe
 
 test('parseJsonSafe：合法 JSON 解析、非法/空返回 null', () => {

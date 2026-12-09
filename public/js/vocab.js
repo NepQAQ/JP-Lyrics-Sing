@@ -46,7 +46,7 @@ async function loadVocab() {
   vs.loading = true;
   $('#vb-list').replaceChildren(h('div', { class: 'muted pad', text: '正在整理单词…' }));
   try {
-    const res = await api.vocab(sid);
+    const res = await api.vocab(sid, { includeExcluded: vs.scope === 'excluded' });
     if (loadId !== vs.loadId) return;
     vs.entries = res.entries || [];
   } catch (e) {
@@ -103,7 +103,9 @@ function renderVocab() {
   $('#vb-count').textContent = `${list.length} 个单词` + (missing ? ` · ${missing} 个缺释义` : '');
   $('#vb-translate').disabled = vs.translating || !missing;
   if (!list.length) {
-    box.replaceChildren(h('div', { class: 'muted pad', text: vs.scope === 'mistakes' ? '错题本为空，在练习中点击「记不住」即可加入。'
+    box.replaceChildren(h('div', { class: 'muted pad', text: vs.scope === 'excluded' ? '没有已移除的单词。'
+      : vs.scope === 'studied' ? '还没有学习记录。展示练习卡片或成功朗读单词后，会自动加入这里。'
+      : vs.scope === 'mistakes' ? '错题本为空，在练习中点击「记不住」即可加入。'
       : vs.scope.startsWith('collection:') || vs.scope === 'starred' ? '没有匹配的单词。可切换到全部歌曲，点击 ☆ 收藏并选择词库。'
       : vs.entries.length ? '没有匹配的单词' : '这首歌还没有可整理的单词（歌词分析完成后会自动出现）' }));
     return;
@@ -122,7 +124,24 @@ function entryRow(e) {
     title: '选择所属词库', html: wordFuriganaHTML(e, script, escapeHTML) });
   word.addEventListener('click', chooseCollection);
   const say = h('button', { type: 'button', class: 'tool', title: '朗读', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4 4 0 0 1 0 6"/></svg>' });
-  say.addEventListener('click', () => speak(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t)));
+  say.addEventListener('click', async () => {
+    if (!await speak(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t))) return;
+    try {
+      const { studiedAt } = await api.markVocabStudied(e);
+      e.studiedAt = studiedAt;
+    } catch (error) { toast(`学习记录保存失败：${error.message}`, { error: true }); }
+  });
+  const restore = e.excluded ? h('button', { type: 'button', class: 'btn small ghost', text: '恢复到单词本' }) : null;
+  restore?.addEventListener('click', async () => {
+    restore.disabled = true;
+    try {
+      await api.saveVocabNotes([{ surface: e.t, excluded: false }]);
+      bus.emit('vocab:notes-changed');
+    } catch (error) {
+      toast(`恢复失败：${error.message}`, { error: true });
+      restore.disabled = false;
+    }
+  });
 
   const meaning = h('input', { class: 'input vb-mean', value: e.meaning || '', placeholder: '释义（可编辑，自动保存）', lang: 'zh-CN' });
     const tag = h('span', { class: `vb-src ${e.meaningSource || ''}`, text: e.meaning ? sourceLabel(e.meaningSource) : '' });
@@ -159,6 +178,7 @@ function entryRow(e) {
       star,
       word,
       say,
+      restore,
       h('span', { class: 'vb-count muted small', text: `×${e.count}` }),
       e.edited ? h('span', { class: 'badge edit', title: '读音来自你编辑过的歌词', text: '已编辑' }) : null),
     e.mistake ? h('div', { class: 'muted small', text: `错题本 · 已错 ${e.mistakeCount || 1} 次` }) : null,
@@ -251,10 +271,11 @@ async function fillOneMeaning(e, btn = null) {
   try {
     const text = await requestMeaning(cfg, e);
     if (!canFillMeaning(e)) return;   // 期间被手动填写，尊重用户输入
-    e.meaning = text;
-    e.meaningSource = 'ai';
-    await saveNote(e, { meaning: text, source: 'ai' });
-    status.textContent = `「${e.t}」的释义：${text}`;
+    await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
+    const note = (await api.settings()).vocabNotes[e.t];
+    e.meaning = note.meaning;
+    e.meaningSource = note.source;
+    status.textContent = `「${e.t}」的释义：${e.meaning}`;
     renderVocab();
   } catch (err) {
     status.classList.add('error');
@@ -290,9 +311,10 @@ async function aiFillMissing() {
         const text = await requestMeaning(cfg, e, run.ctrl.signal);
         if (run.aborted) return;
         if (!canFillMeaning(e)) continue;
-        e.meaning = text;
-        e.meaningSource = 'ai';
         await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
+        const note = (await api.settings()).vocabNotes[e.t];
+        e.meaning = note.meaning;
+        e.meaningSource = note.source;
         run.done++;
       } catch (err) {
         if (run.aborted || err.message === '已取消') return;

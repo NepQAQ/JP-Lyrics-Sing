@@ -89,7 +89,20 @@ export function mergeConfig(localConfig, remoteConfig) {
       const notes = { ...(out[k] || {}) };
       for (const [surface, note] of Object.entries(v || {})) {
         if (!note || typeof note !== 'object') continue;
-        if ((Number(note.updatedAt) || 0) >= (Number(notes[surface]?.updatedAt) || 0)) notes[surface] = note;
+        const local = notes[surface] || {};
+        const merged = { ...((Number(note.updatedAt) || 0) >= (Number(local.updatedAt) || 0) ? note : local) };
+        // 自动学习记录不能覆盖另一设备上的移除/恢复或已生成的 AI 分析。
+        for (const [field, stamp] of [['excluded', 'excludedAt'], ['analysis', 'analysisAt'], ['meaning', 'meaningAt']]) {
+          const winner = (Number(note[stamp]) || 0) >= (Number(local[stamp]) || 0) ? note : local;
+          if (Number(winner[stamp]) > 0) {
+            merged[field] = winner[field];
+            merged[stamp] = winner[stamp];
+            if (field === 'meaning') merged.source = winner.source || '';
+          }
+        }
+        const studied = [local.studiedAt, note.studiedAt].map(Number).filter(n => Number.isFinite(n) && n > 0);
+        if (studied.length) merged.studiedAt = Math.min(...studied);
+        notes[surface] = merged;
       }
       out[k] = notes;
     } else out[k] = v;

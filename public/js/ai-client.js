@@ -3,7 +3,13 @@
 import { chatEndpoint, parseAiJson } from './ai-review.js';
 import {
   buildMeaningMessages, readMeaningResult, buildAnalysisMessages, normalizeAnalysis,
+  cachedWordAnalysis, makeAnalysisCache, validateMeaning, canFillMeaning,
 } from './ai-word-core.js';
+import { api } from './api.js';
+import { toHiraStr } from './vocab-core.js';
+
+const pendingAnalyses = new Map();
+const unsavedAnalyses = new Map();
 
 export const CONFIG_KEY = 'jls-ai-config';
 export const KEY_KEY = 'jls-ai-key';
@@ -83,6 +89,10 @@ export async function aiChatJson(cfg, messages, { maxTokens = 4000, signal = nul
 
   /** 让 AI 给一个单词补中文释义，返回已校验的文本（无效则抛错） */
   export async function requestWordMeaning(cfg, entry, { signal = null } = {}) {
+    const note = (await api.settings()).vocabNotes?.[entry.t];
+    const cached = cachedWordAnalysis({ ...entry, analysis: note?.analysis || entry.analysis });
+    const meaning = validateMeaning(cached?.meaning?.slice(0, 120));
+    if (meaning.ok) return meaning.text;
     const obj = await aiChatJson(cfg, buildMeaningMessages(entry), { maxTokens: 200, signal });
     const r = readMeaningResult(obj);
     if (!r.ok) throw new Error(r.reason || 'AI 返回的释义不可用');
@@ -96,3 +106,30 @@ export async function aiChatJson(cfg, messages, { maxTokens = 4000, signal = nul
     if (!r.ok) throw new Error(r.reason);
     return r.data;
   }
+
+export async function getWordAnalysis(cfg, entry, { refresh = false, signal = null } = {}) {
+  const key = JSON.stringify([entry.t, toHiraStr(String(entry.k || '').trim())]);
+  if (pendingAnalyses.has(key)) return pendingAnalyses.get(key);
+  const request = (async () => {
+    const note = (await api.settings()).vocabNotes?.[entry.t];
+    const saved = cachedWordAnalysis({ ...entry, analysis: note?.analysis });
+    if (!refresh && saved && !unsavedAnalyses.has(key)) return saved;
+    const data = (!refresh && unsavedAnalyses.get(key)) || await requestWordAnalysis(cfg, entry, { signal });
+    unsavedAnalyses.set(key, data);
+    const latest = (await api.settings()).vocabNotes?.[entry.t];
+    const meaning = validateMeaning(data.meaning.slice(0, 120));
+    const patch = { surface: entry.t, kana: entry.k, romaji: entry.r, analysis: makeAnalysisCache(entry, data) };
+    if (meaning.ok && canFillMeaning({ ...entry,
+      meaning: latest?.meaning ?? entry.meaning, meaningSource: latest?.source ?? entry.meaningSource,
+    })) Object.assign(patch, { meaning: meaning.text, source: 'ai' });
+    await api.saveVocabNotes([patch]);
+    unsavedAnalyses.delete(key);
+    return data;
+  })();
+  pendingAnalyses.set(key, request);
+  try {
+    return await request;
+  } finally {
+    pendingAnalyses.delete(key);
+  }
+}

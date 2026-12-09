@@ -127,6 +127,43 @@ function prev() {
   render();
 }
 
+let swipeLock = false;
+let suppressCardClick = false;
+
+function bindCardSwipe() {
+  const card = $('#pr-card');
+  let start = null;
+  card.addEventListener('touchstart', (ev) => {
+    start = ev.touches.length === 1
+      ? { x: ev.touches[0].screenX, y: ev.touches[0].screenY } : null;
+  }, { passive: true });
+  card.addEventListener('touchcancel', () => { start = null; }, { passive: true });
+  card.addEventListener('touchend', (ev) => {
+    const origin = start;
+    start = null;
+    if (!origin || swipeLock || !cur() || ev.touches.length || !ev.changedTouches.length) return;
+    const dx = ev.changedTouches[0].screenX - origin.x;
+    const dy = ev.changedTouches[0].screenY - origin.y;
+    if (Math.abs(dx) < 50 || Math.abs(dx) <= Math.abs(dy)) return;
+    suppressCardClick = true;
+    setTimeout(() => { suppressCardClick = false; }, 400);
+    const forward = dx < 0;
+    const ms = motionDelay(300, { setting: state.settings.motion, reduce: prefersReducedMotion() });
+    if (!ms) { forward ? next() : prev(); return; }
+    swipeLock = true;
+    card.classList.add(forward ? 'pr-swipe-left' : 'pr-swipe-right');
+    setTimeout(() => {
+      forward ? next() : prev();
+      card.classList.remove('pr-swipe-left', 'pr-swipe-right');
+      card.classList.add(forward ? 'pr-slide-in-right' : 'pr-slide-in-left');
+      setTimeout(() => {
+        card.classList.remove('pr-slide-in-right', 'pr-slide-in-left');
+        swipeLock = false;
+      }, ms);
+    }, ms);
+  }, { passive: true });
+}
+
 function flip() {
   if (!cur()) return;
   ps.flipped = !ps.flipped;
@@ -337,7 +374,11 @@ export function syncPracticeVoice() {
 
 export function initPractice() {
   initVoice();
-  $('#pr-card').addEventListener('click', flip);
+  $('#pr-card').addEventListener('click', () => {
+    if (suppressCardClick) { suppressCardClick = false; return; }
+    flip();
+  });
+  bindCardSwipe();
   $('#pr-next').addEventListener('click', next);
   $('#pr-prev').addEventListener('click', prev);
   $('#pr-restart').addEventListener('click', () => { if (ps.entries.length) restart(); else loadPracticeVocab(); });

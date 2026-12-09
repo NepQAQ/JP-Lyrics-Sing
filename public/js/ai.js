@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { renderLineContent } from './render.js';
 import { isWordMarks } from './english.js';
 import {
-  REVIEW_PROMPT, buildReviewInput, validateSuggestions, applySuggestions,
+  REVIEW_PROMPT, buildReviewInput, validateSuggestions, applySuggestions, chatEndpoint,
 } from './ai-review.js';
 import { loadConfig, saveConfig, aiChatJson, DEFAULTS } from './ai-client.js';
 

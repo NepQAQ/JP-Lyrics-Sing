@@ -284,10 +284,10 @@ export function rubyRomajiHTML(surface, reading, script = 'hiragana', esc = (s) 
       return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
     }
     const kata = isKatakanaWord(seg.b);
-        return kanaToRomajiUnits(seg.b).map(u => {
-        const base = kata ? toKatakana(u.kana) : u.kana;
-        return u.roma ? `<ruby>${esc(base)}<rt>${esc(u.roma)}</rt></ruby>` : esc(base);
-      }).join('');
+    return kanaToRomajiUnits(seg.b).map(u => {
+      const base = kata ? toKatakana(u.kana) : u.kana;
+      return u.roma ? `<ruby>${esc(base)}<rt>${esc(u.roma)}</rt></ruby>` : esc(base);
+    }).join('');
   }).join('');
 }
 

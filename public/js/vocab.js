@@ -152,7 +152,7 @@ function entryRow(e) {
       e.edited ? h('span', { class: 'badge edit', title: '读音来自你编辑过的歌词', text: '已编辑' }) : null),
     h('div', { class: 'vb-read' },
       h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
-            h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
+      h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
     (e.base || (e.altReadings?.length) || (e.forms?.length))
       ? h('div', { class: 'vb-extra muted small', lang: 'ja' },
         e.base ? h('span', { html: `原形：<b>${escapeHTML(e.base)}</b>（${escapeHTML(toHiragana(e.baseKana || ''))}）` }) : null,

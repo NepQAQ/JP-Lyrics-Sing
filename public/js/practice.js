@@ -217,7 +217,7 @@ function backParts(e) {
       speakButton(state.settings.songLang === 'ja' ? (e.k || e.base || e.t) : (e.base || e.t))),
     h('div', { class: 'pr-reads' },
       h('span', { class: 'vb-kana', lang: 'ja', title: '平假名（上方为罗马音）', html: hiraReadHTML(e, escapeHTML) }),
-            h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
+      h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kataReadText(e) })),
     meanings,
     h('div', { class: 'pr-section-title', text: '出处歌词' }),
     songTitles.length ? h('div', { class: 'pr-songs muted small', text: '出自：' + songTitles.join('、') }) : null,

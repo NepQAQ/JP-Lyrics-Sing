@@ -164,12 +164,12 @@ async function loadNetease(item) {
   const song = await commitLyrics({
     source: 'netease', sourceId: String(data.id || item.id),
     title: data.title || item.title, artist: data.artist || item.artist, album: data.album || item.album,
-  duration: (item.duration || 0) / 1000, lines: kept, timeline: 'synced',
+        duration: (item.duration || 0) / 1000, lines: kept, timeline: 'synced',
   });
   if (song) {
-  if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
+        if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
     setStatus('已载入，正在后台补充 Marumaru 注音…');
-  autoEnrich(state.song, { marumaru: true, timing: !kept.some(l => l.wordTiming) }).then(() => setStatus(''));
+        autoEnrich(state.song, { marumaru: true, timing: !kept.some(l => l.wordTiming) }).then(() => setStatus(''));
   }
 }
 
@@ -185,7 +185,7 @@ async function loadLrclib(item) {
   album: item.albumName, duration: item.duration, lines: kept, timeline: parsed.timeline,
   });
   if (song) {
-  if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
+      if (removed > 0) toast(`已过滤 ${removed} 行制作信息`);
     setStatus('已载入，正在后台补充 Marumaru 注音与中文…');
     autoEnrich(state.song, { marumaru: true, timing: true }).then(() => setStatus(''));
   }

@@ -13,6 +13,11 @@ test('中文制作信息行命中', () => {
     '作词',
     '[00:00.00]作曲',
     '作词 by 米津玄師',
+        '作词/作曲：X',
+        '[00:00.00] 作詞 / 作曲 : Y',
+        '作词、作曲：X',
+        'Lyrics & Music: X',
+        'OP/SP: X',
   ]) assert.equal(isCreditLine(s), true, s);
 });
 

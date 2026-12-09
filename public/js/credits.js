@@ -15,7 +15,8 @@ export const CREDIT_KEYS = [
 const EN_KEYS = [
   'Lyrics', 'Lyric', 'Music', 'Composed', 'Composer', 'Arrangement', 'Arranged',
   'Producer', 'Produced', 'Mixed', 'Mixing', 'Mastered', 'Mastering',
-    'Guitar', 'Bass', 'Drums', 'Piano', 'Strings', 'Vocal', 'Vocals', 'Written', 'Programming',
+  'Guitar', 'Bass', 'Drums', 'Piano', 'Strings', 'Vocal', 'Vocals', 'Written', 'Programming',
+  'OP', 'SP', 'Program',
 ];
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -24,10 +25,18 @@ const byLength = (a, b) => b.length - a.length;
 const CJK_KEYS = CREDIT_KEYS.filter(k => /^[^\x00-\x7F]+$/.test(k)).sort(byLength);
 const ALL_KEYS = CREDIT_KEYS.slice().sort(byLength);
 
-const CJK_CREDIT_RE = new RegExp(`^(?:${CJK_KEYS.map(escapeRe).join('|')})\\s*(?:[:：]|by\\b)`, 'i');
+const CJK_ALT = `(?:${CJK_KEYS.map(escapeRe).join('|')})`;
+const EN_ALT = `(?:${EN_KEYS.slice().sort(byLength).map(escapeRe).join('|')})`;
+// 允许一行里并列多个关键词：「作词/作曲 : X」「Lyrics & Music: X」
+const KEY_JOIN = '[\\s]*[/、,，&・·+][\\s]*';
+
+const CJK_CREDIT_RE = new RegExp(
+  `^${CJK_ALT}(?:${KEY_JOIN}${CJK_ALT})*\\s*(?:[:：]|by\\b)`,
+  'i',
+);
 const BARE_CREDIT_RE = new RegExp(`^(?:${ALL_KEYS.map(escapeRe).join('|')})\\s*$`, 'i');
 const EN_CREDIT_RE = new RegExp(
-  `^(?:${EN_KEYS.slice().sort(byLength).map(escapeRe).join('|')})\\b[^。]{0,6}(?:by\\b|[:：])`,
+  `^${EN_ALT}(?:${KEY_JOIN}${EN_ALT})*[^。]{0,6}(?:by\\b|[:：])`,
   'i',
 );
 
@@ -41,21 +50,24 @@ function stripTimeTags(text) {
 
 /**
  * 是否是一条制作信息行。
- * 规则（均为行首锚定，且长度 ≤ 40、不含日语句读符号）：
+ * 规则（均为行首锚定，且长度 ≤ 40；冒号 / by 之后的内容若含日语句读符号则视为歌词）：
  *   1. 中文/日文关键词 + 冒号，如「作词: 米津玄師」「[00:00.00]作曲 : 米津玄師」；
  *   2. 中文/日文关键词 + by，如「作词 by xxx」；
  *   3. 整行只有关键词，如单独一行「作曲」；
- *   4. 英文关键词 + （6 字符内）by 或冒号，如「Lyrics by X」「Music: X」。
- * 刻意不匹配关键词出现在句中、无冒号的行，如「君が作詞した歌を歌う」「作曲を続ける日々」。
+ *   4. 英文关键词 + （6 字符内）by 或冒号，如「Lyrics by X」「Music: X」；
+ *   5. 多个关键词并列：「作词/作曲：X」「作詞 / 作曲 : Y」「Lyrics & Music: X」「OP/SP: X」。
+ * 刻意不匹配关键词出现在句中、无冒号的行，如「君が作詞した歌を歌う」「作曲を続ける日々」；
+ * 也放过「作曲：君が、僕が」这类冒号后仍是歌词的写法。
  */
 export function isCreditLine(text) {
   const s = stripTimeTags(text).trim();
   if (!s) return false;
   if (s.length > 40) return false;
-  if (LYRIC_PUNCT.test(s)) return false;
-  if (CJK_CREDIT_RE.test(s)) return true;
   if (BARE_CREDIT_RE.test(s)) return true;
-  if (EN_CREDIT_RE.test(s)) return true;
+  const cjk = s.match(CJK_CREDIT_RE);
+  if (cjk) return !LYRIC_PUNCT.test(s.slice(cjk[0].length));
+  const en = s.match(EN_CREDIT_RE);
+  if (en) return !LYRIC_PUNCT.test(s.slice(en[0].length));
   return false;
 }
 

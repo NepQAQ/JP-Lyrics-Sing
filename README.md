@@ -19,7 +19,9 @@
 | 韩语模式 | 「语言」可选韩语（한국어）；谚文按韩国语罗马字表记法（Revised Romanization）纯算法转写为罗马字行（含音节间连音 / 鼻音化等标准字母变化，无需词典）；标记复用英语机制（连音 / 备注 / 高亮 / 边框 / 停顿，按词独立存储 koMarks）；朗读改用韩语语音；中文翻译走 ko→zh |
 | 编辑 | 编辑模式（E）：点选单词，Shift 多选 → 合并 / 拆分 / 5 色高亮 / 边框 / 连读 / 停顿 / 备注 / 声调；行编辑器（双击行或 ✎）：原文、时间、字间切分、逐词假名（平/片假名）、逐词罗马音、整行罗马音覆盖、中文；全文编辑（LRC）；编辑可同步到本曲相同歌词（副歌） |
 | 持久化 | 所有修改保存在浏览器本地（IndexedDB）；修改历史可逐条撤销（同一次操作同步的多行作为一组撤销；全文编辑前自动快照）；我的词典：自定义词与读音，自动分词时整体识别，对所有歌曲生效 |
-| 其它 | 学习模式（任意日语句子分词注音 + 朗读，多音色 TTS）；导出 TXT（原文/分词/假名/罗马音/中文任意组合）与 LRC；主题下拉选择（浅色/深色/跟随系统 + 薄荷绿/暖沙/樱花粉/天蓝/薰衣草）；播放条可收起；字号缩放；移动端适配；快捷键 |
+| 单词本 | 从歌词自动统计生词（词频、读音、罗马音、出处歌词、中文）；逐词注音（整词逐字都有假名读音，假名本身也标注）；释义可手写 / 机翻 / AI 补全；收藏、筛选（当前歌曲 / 全部 / 收藏）、导出 CSV |
+| 练习 | 卡片式出题（来源=单词本），**按出现频率加权抽题**：正面日语汉字 + 假名注音，点开背面看读音、释义、出处歌词并可跳转到对应歌词行；AI 分析讲解（词性 / 含义 / 例句 / 区别 / 记忆提示）；空格翻面、←/→ 上下一题、朗读 |
+| 其它 | 导出 TXT（原文/分词/假名/罗马音/中文任意组合）与 LRC；主题下拉选择（浅色/深色/跟随系统 + 薄荷绿/暖沙/樱花粉/天蓝/薰衣草）；播放条可收起；字号缩放；移动端适配；快捷键 |
 
 快捷键：`空格` 播放/暂停 · `←/→` 上/下一句 · `[ / ]` 降速/升速 · `R` 单句循环 · `A` 对齐（在某句刚开始唱时按）· `E` 编辑模式 · `T` 打点（打轴中）· `Esc` 取消选中 · 行编辑器 `Ctrl+Enter` 保存。
 
@@ -33,13 +35,19 @@ Marumaru 注音支持按词及其上下文匹配分行或文字略有差异的�
 
 **AI 校对读音 / 罗马音**（「更多」菜单，思路参考 [meilawiet/Japanese-song-learning-website](https://github.com/meilawiet/Japanese-song-learning-website)）：把本曲未手动编辑行的分词、读音、罗马音发送给你自己配置的 OpenAI 兼容接口（默认 DeepSeek `https://api.deepseek.com` / `deepseek-chat`，也可用本机 `http://localhost` 服务），AI 只返回可能读错的词。建议会被严格校验（必须指向真实的词、读音为假名且覆盖整个词面、罗马音与读音一致），逐条勾选确认后才写入，相同歌词的行一起修改，并可在「修改历史」撤销。浏览器直连该接口，API Key 只保存在本机浏览器（默认会话级，可勾选「记住」），不经过 Worker、不参与云同步或导出；调用费用由你的 AI 账户承担。
 
+**单词本**（顶栏「单词本」）：打开歌曲后自动统计本曲生词，每个词条记录出现次数、读音（平/片假名）、罗马音、出处歌词与中文。列表按出现频率排序，可切换范围「当前歌曲 / 全部歌曲 / 收藏」，可收藏、写备注、导出 CSV。整词逐字注音：汉字取对应读音，连假名本身也带读音标注（纯假名词同样显示），整行读音对齐、不留空洞。释义三档来源共用同一存储：手写（标「手动」，AI 永不覆盖）、机器翻译（MyMemory，标「机翻」）、AI 补全（标「AI」，`meaningSource='ai'`，与云端同步兼容）。
+
+**AI 补全释义**（单词本工具栏）：只处理释义为空的词条，最多 3 个并发、可随时「停止」；结果写入前校验非空、长度上限、剔除报错文本，已手写或已有释义的词条一律跳过。单条词条右侧也有「AI 释义」按钮，可只补一个词。沿用 AI 校对的接口地址 / 模型 / Key，Key 只存本机浏览器；未配置时会引导打开「AI 校对设置」。
+
+**练习**（顶栏「练习」）：从单词本随机出题，**按出现频率加权**——权重取 `min(√词频, 6)`，抽到一次后本次权重乘以 0.35，于是高频词出现更多但不会垄断，低频词也有机会，整轮抽完后重新洗牌。卡片正面为日语汉字 + 假名注音（读音跟随设置里的平/片假名），点卡片翻到背面：假名读音、罗马音、释义与来源标签、出处歌曲与歌词（点歌词直接跳到歌词页高亮该句）、朗读按钮；再点「AI 分析」让 AI 讲解词性、含义细分、例句、近义区别与记忆提示（结果缓存在内存，可「重新分析」）。空格 / 回车翻面，←/→ 上下一题，范围可在「当前歌曲 / 全部歌曲 / 收藏」间切换；手机竖屏（390×844）无横向溢出。
+
 ## 架构说明
 
 本项目为**零构建纯前端**（原生 ES Modules，无 npm / 无打包步骤），可直接静态托管：
 
 ```
 浏览器（全部逻辑）
-├── public/js/*.js        16 个 ES Modules（曲库 / 播放 / 编辑 / 搜索 / 导出 / 学习…）
+├── public/js/*.js        42 个 ES Modules（曲库 / 播放 / 编辑 / 搜索 / 导出 / 单词本 / 练习…）
 ├── public/js/api.js      数据层：IndexedDB + localStorage 持久化、LRC 解析、在线源请求
 ├── public/ncm-worker.js  NCM 本机还原（Web Worker）
 ├── public/lib/           kuromoji.js、kuroshiro、aes-js（NCM）
@@ -84,11 +92,11 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 |------|------|------|----------|
 | [MyMemory](https://mymemory.translated.net/) | `GET https://api.mymemory.translated.net/get` | 日语歌词自动翻译为中文 | 否（仅在开启「自动翻译」时调用） |
 
-### AI 校对（可选）
+### AI 校对 / AI 释义（可选）
 
 | 服务 | 端点 | 用途 | 是否必须 |
 |------|------|------|----------|
-| 用户自配 OpenAI 兼容接口（默认 [DeepSeek](https://api-docs.deepseek.com/)） | `POST {接口地址}/chat/completions` | AI 校对读音 / 罗马音，需服务允许浏览器跨域 | 否（仅在手动点「开始校对」时调用） |
+| 用户自配 OpenAI 兼容接口（默认 [DeepSeek](https://api-docs.deepseek.com/)） | `POST {接口地址}/chat/completions` | AI 校对读音 / 罗马音、AI 补全释义、AI 分析单词卡片，需服务允许浏览器跨域 | 否（仅在手动点「开始校对」/「AI 补全释义」/「AI 分析」时调用） |
 
 ### 语音合成 (TTS)
 
@@ -202,7 +210,8 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 | KTV 渐变高亮 | CSS `background-clip: text` + `linear-gradient` + `requestAnimationFrame` |
 | 歌词注音补充 | marumaru-x.com 歌词页，经自建 Worker 代理抓取解析（国内直连） |
 | 中文翻译 | MyMemory 免费翻译 API（浏览器直连） |
-| 学习模式朗读 | 百度/有道优先，VOICEVOX / tts.quest 多声线兜底，最后回退 Web Speech ja-JP |
+| 单词本与练习 | `vocab-core.js` 统计词频与出处，`vocab.js` 渲染词表，`quiz-core.js` 频率加权抽题，`practice.js` 卡片交互，`line-jump.js` 歌词定位 |
+| 练习朗读 | 百度/有道优先，VOICEVOX / tts.quest 多声线兜底，最后回退 Web Speech ja-JP |
 | 音频播放 | 原生 `<audio>`（IndexedDB Blob → object URL）、手动计时器 |
 | LRC 导入/导出 | 客户端解析 / 生成（含双语行合并、纯文本合成时间轴） |
 
@@ -211,11 +220,14 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 ```text
 .
 ├── public/               # 静态前端（零构建，可直接托管）
-│   ├── index.html        # 单页：顶栏、曲库侧栏、歌词区、学习区、播放条、所有 <dialog>
+│   ├── index.html        # 单页：顶栏、曲库侧栏、歌词区、单词本 / 练习区、播放条、所有 <dialog>
 │   ├── css/app.css       # 全部样式（:root 颜色 token，深色模式只改 token）
 │   ├── js/               # ES Modules（api / state / main / library / song / player /
-│   │                     #   render / editor / search / timing / analyzer / kana / study /
-│   │                     #   export / tts / util / ai（AI 校对界面）/ ai-review（AI 校对校验逻辑）等）
+│   │                     #   render / editor / search / timing / analyzer / kana /
+│   │                     #   vocab-core + vocab（单词本）/ quiz-core + practice（卡片练习）/
+│   │                     #   line-jump / ai-client（AI 传输）/ ai（AI 校对界面）/
+│   │                     #   ai-review（AI 校对校验）/ ai-word-core（AI 释义与讲解）/
+│   │                     #   export / tts / util 等）
 │   ├── ncm-worker.js     # NCM 还原 + 元数据解密（Web Worker）
 │   ├── lib/              # kuromoji.js、kuroshiro、aes-js、NCM-LICENSES.txt
 │   └── dict/             # kuromoji IPADIC 词典（长缓存）

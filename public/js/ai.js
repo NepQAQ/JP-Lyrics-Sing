@@ -6,28 +6,11 @@ import { api } from './api.js';
 import { renderLineContent } from './render.js';
 import { isWordMarks } from './english.js';
 import {
-  REVIEW_PROMPT, buildReviewInput, parseAiJson, validateSuggestions, applySuggestions, chatEndpoint,
+  REVIEW_PROMPT, buildReviewInput, validateSuggestions, applySuggestions,
 } from './ai-review.js';
+import { loadConfig, saveConfig, aiChatJson, DEFAULTS } from './ai-client.js';
 
-const CONFIG_KEY = 'jls-ai-config';
-const KEY_KEY = 'jls-ai-key';
-const TIMEOUT_MS = 90_000;
-const DEFAULTS = { baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', remember: false };
-
-export function loadConfig() {
-  let cfg = {};
-  try { cfg = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}') || {}; } catch { /* ignore */ }
-  const c = { ...DEFAULTS, ...cfg };
-  c.apiKey = (c.remember ? localStorage.getItem(KEY_KEY) : sessionStorage.getItem(KEY_KEY)) || '';
-  return c;
-}
-
-export function saveConfig({ baseUrl, model, apiKey, remember }) {
-  localStorage.setItem(CONFIG_KEY, JSON.stringify({ baseUrl, model, remember: !!remember }));
-  localStorage.removeItem(KEY_KEY);
-  sessionStorage.removeItem(KEY_KEY);
-  if (apiKey) (remember ? localStorage : sessionStorage).setItem(KEY_KEY, apiKey);
-}
+export { loadConfig, saveConfig };
 
 function readForm() {
   return {
@@ -38,54 +21,38 @@ function readForm() {
   };
 }
 
-function httpError(status, detail) {
-  const map = {
-    400: '请求被拒绝：模型名错误或不支持 JSON 输出',
-    401: 'API Key 无效',
-    402: 'AI 账户余额不足',
-    403: '没有权限访问该模型',
-    404: '接口地址或模型不存在',
-    429: '请求太频繁或额度用尽，请稍后再试',
-  };
-  const msg = map[status] || (status >= 500 ? 'AI 服务暂时不可用' : `AI 请求失败（HTTP ${status}）`);
-  return new Error(detail ? `${msg}：${detail}` : msg);
-}
-
 let controller = null;
 
 async function chat(cfg, messages, { maxTokens = 4000 } = {}) {
-  const url = chatEndpoint(cfg.baseUrl);
-  if (!cfg.apiKey) throw new Error('请先填写 API Key');
-  const body = {
-    model: cfg.model, messages, stream: false, max_tokens: maxTokens,
-    temperature: 0.1, response_format: { type: 'json_object' },
-  };
   controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new DOMException('timeout', 'TimeoutError')), TIMEOUT_MS);
-  let res;
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-    });
-  } catch (e) {
-    if (e?.name === 'TimeoutError' || controller.signal.reason?.name === 'TimeoutError') throw new Error('AI 请求超时');
-    if (e?.name === 'AbortError') throw new Error('已取消');
-    throw new Error('无法连接 AI 服务（网络错误或该服务不允许浏览器跨域访问）');
+    return await aiChatJson(cfg, messages, { maxTokens, signal: controller.signal });
   } finally {
-    clearTimeout(timer);
+    controller = null;
   }
-  const text = await res.text();
-  let data = null;
-  try { data = JSON.parse(text); } catch { /* 非 JSON 错误页 */ }
-  if (!res.ok) throw httpError(res.status, String(data?.error?.message || '').slice(0, 160));
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) throw new Error('AI 返回内容为空');
-  return parseAiJson(content);
+}
+
+function fillForm(cfg) {
+  $('#ai-base').value = cfg.baseUrl;
+  $('#ai-model').value = cfg.model;
+  $('#ai-key').value = cfg.apiKey;
+  $('#ai-remember').checked = !!cfg.remember;
+}
+
+function setDialogMode(mode) {
+  const review = mode === 'review';
+  $('#ai-h').textContent = review ? 'AI 校对读音 / 罗马音' : 'AI 服务设置';
+  for (const id of ['#ai-run', '#ai-all', '#ai-apply']) $(id).hidden = !review;
+  if (!review) $('#ai-list').replaceChildren();
+}
+
+/** 只打开 AI 设置（单词本 / 练习卡片在未配置 API Key 时用） */
+export function openAiSettings() {
+  fillForm(loadConfig());
+  setDialogMode('settings');
+  $('#ai-settings').open = true;
+  setStatus('');
+  if (!$('#dlg-ai').open) $('#dlg-ai').showModal();
 }
 
 // ---------------------------------------------------------------- 对话框
@@ -209,15 +176,13 @@ export function openAiReview() {
   if (!state.song) return toast('请先打开一首歌');
   if (isWordMarks()) return toast('AI 校对读音仅支持日语歌词');
   const cfg = loadConfig();
-  $('#ai-base').value = cfg.baseUrl;
-  $('#ai-model').value = cfg.model;
-  $('#ai-key').value = cfg.apiKey;
-  $('#ai-remember').checked = !!cfg.remember;
+    fillForm(cfg);
+    setDialogMode('review');
   $('#ai-settings').open = !cfg.apiKey;
   if (current?.songId !== state.song.id) current = null;
   renderSuggestions();
   setStatus('');
-  $('#dlg-ai').showModal();
+    if (!$('#dlg-ai').open) $('#dlg-ai').showModal();
 }
 
 export function initAiReview() {

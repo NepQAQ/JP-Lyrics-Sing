@@ -29,7 +29,7 @@
 
   <nav class="seg app-tabs" aria-label="模式">
     <button type="button" data-app="lyrics" class="active">歌词</button>
-    <button type="button" data-app="study">学习</button>
+    <button type="button" data-app="practice">练习</button>
     <button type="button" data-app="vocab">单词本</button>
   </nav>
 
@@ -159,7 +159,7 @@
 <div id="more-menu" class="popover menu" hidden>
   <button type="button" data-cmd="search" class="show-sm">联网搜索歌词</button>
   <button type="button" data-cmd="import" class="show-sm">导入本地歌曲</button>
-  <button type="button" data-app="study" class="show-sm">切换到「学习」模式</button>
+  <button type="button" data-app="practice" class="show-sm">切换到「练习」模式</button>
   <button type="button" data-app="vocab" class="show-sm">打开「单词本」</button>
   <button type="button" data-app="lyrics" class="show-sm">切换到「歌词」模式</button>
   <div class="menu-sep show-sm"></div>
@@ -222,18 +222,28 @@
   <main class="main">
     <section id="lyrics" class="lyrics" tabindex="0" aria-label="歌词"></section>
 
-    <section id="study" class="study" aria-label="日语学习">
-      <div class="study-panel">
-        <textarea id="study-input" rows="4" lang="ja" placeholder="输入日语句子，自动分词并标注假名与罗马音（Ctrl+Enter 转换）&#10;例：風に触った中で、君の声が聞こえた。"></textarea>
-        <div class="study-actions">
-          <button id="study-convert" class="btn primary" type="button">转换</button>
-          <button id="study-speak" class="btn" type="button">朗读全部</button>
-          <button id="study-clear" class="btn ghost" type="button">清空</button>
-          <select id="study-voice" class="input select" aria-label="朗读音色"></select>
-        </div>
-        <div id="study-status" class="status-line"></div>
+    <section id="practice" class="practice" aria-label="卡片练习">
+      <div class="pr-toolbar">
+        <select id="pr-scope" class="input select" aria-label="题目范围">
+          <option value="song">当前歌曲</option>
+          <option value="all">全部歌曲</option>
+          <option value="starred">收藏的单词</option>
+        </select>
+        <span id="pr-progress" class="pr-progress muted small"></span>
+        <span class="pr-spacer"></span>
+                <select id="pr-voice" class="input select pr-voice" aria-label="朗读音色"></select>
+        <button id="pr-prev" class="btn ghost" type="button" title="上一题（←）">上一题</button>
+        <button id="pr-next" class="btn ghost" type="button" title="下一题（→ / 空格）">下一题</button>
+        <button id="pr-restart" class="btn ghost" type="button" title="重新洗牌，按出现频率重新抽题">重抽</button>
       </div>
-      <div id="study-results" class="study-results"></div>
+      <div class="pr-stage">
+        <div id="pr-card" class="pr-card" tabindex="0" role="button" aria-label="练习卡片，点击翻面">
+          <div id="pr-front" class="pr-face pr-front"></div>
+          <div id="pr-back" class="pr-face pr-back" hidden></div>
+        </div>
+        <div id="pr-empty" class="pr-empty muted pad" hidden></div>
+      </div>
+      <div id="pr-status" class="status-line"></div>
     </section>
 
     <section id="vocab" class="vocab" aria-label="单词本">
@@ -249,7 +259,8 @@
           <option value="count">按出现次数</option>
           <option value="kana">按五十音</option>
         </select>
-        <button id="vb-translate" class="btn" type="button" title="用机器翻译补全没有释义的单词（手动填写的不会被覆盖）">补全释义</button>
+        <button id="vb-translate" class="btn" type="button" title="用机器翻译补全没有释义的单词（手动填写的不会被覆盖）">机翻释义</button>
+        <button id="vb-ai-fill" class="btn ai-btn" type="button" title="用 AI 补全没有释义的单词（已有释义 / 手动释义不会被覆盖）">AI 补全释义</button>
         <button id="vb-refresh" class="btn ghost" type="button" title="重新整理（歌词编辑后会自动跟随）">刷新</button>
         <button id="vb-export" class="btn ghost" type="button">导出 CSV</button>
       </div>

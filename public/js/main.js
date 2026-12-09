@@ -16,7 +16,7 @@ import { initSearch, openSearch, openMarumaru } from './search.js';
 import { initAiReview, openAiReview } from './ai.js';
 import { initImageMarks, openImageMarks } from './image-marks-ui.js';
 import { initKtvSync, openKtvSync } from './ktv-sync.js';
-import { initStudy, syncStudyVoice } from './study.js';
+import { initPractice, openPractice, syncPracticeVoice } from './practice.js';
 import { initVocab, openVocab } from './vocab.js';
 import { initExport, openExport } from './export.js';
 import { speak, stopSpeech } from './tts.js';
@@ -401,13 +401,13 @@ function initSelectionUI() {
   refreshBar();
 }
 
-// ---------------------------------------------------------------- 应用模式（歌词 / 学习 / 单词本）
+// ---------------------------------------------------------------- 应用模式（歌词 / 练习 / 单词本）
 function setAppMode(mode) {
   hideAllPopovers();
   state.appMode = mode;
   document.body.dataset.app = mode;
   $$('button[data-app]').forEach(b => b.classList.toggle('active', b.dataset.app === mode));
-  if (mode === 'study') { stopSpeech(); ensureTokenizer().catch(() => {}); }
+  if (mode === 'practice') { stopSpeech(); openPractice().catch(() => {}); }
   if (mode === 'vocab') openVocab().catch(() => {});
 }
 
@@ -419,7 +419,7 @@ function initCloudUI() {
     applyDisplayClasses();
     syncSettingsUI();
     setRate(state.settings.playbackRate || 1, { save: false });
-    syncStudyVoice();
+        syncPracticeVoice();
     const audio = $('#audio');
     if (audio) audio.preservesPitch = !!state.settings.preservePitch;
   });
@@ -454,7 +454,7 @@ async function boot() {
   initAiReview();
   initImageMarks();
   initKtvSync();
-  initStudy();
+  initPractice();
   initVocab();
   initExport();
   initLyricsInteractions();
@@ -467,8 +467,6 @@ async function boot() {
   const rateSel = $('#rate-select');
   rateSel.replaceChildren(...RATES.map(r => new Option(`${r}×`, String(r))));
   setRate(state.settings.playbackRate || 1, { save: false });
-  syncStudyVoice();
-  $('#study-voice').addEventListener('change', (e) => patchSettings({ voice: e.target.value }));
 
   $$('[data-cmd]').forEach(el => {
     if (el.closest('#lyrics')) return;

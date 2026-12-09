@@ -1,0 +1,332 @@
+// 卡片练习：题目来自单词本，按出现频率加权抽题（quiz-core.js）。
+// 正面 = 汉字 + 假名注音；背面 = 读音 / 释义 / 出处歌词，可跳到原句；AI 讲解按需请求并缓存。
+import { $, h, escapeHTML, toast, bus, debounce } from './util.js';
+import { state } from './state.js';
+import { api } from './api.js';
+import { rubyAllHTML, toHiragana, toKatakana, kanaToRomaji } from './kana.js';
+import { speak, stopSpeech, VOICES } from './tts.js';
+import { createDeck } from './quiz-core.js';
+import { highlightForm, jumpToLine } from './line-jump.js';
+import { loadConfig, openAiSettings } from './ai.js';
+import { requestWordAnalysis, requestWordMeaning } from './ai-client.js';
+import { canFillMeaning, sourceLabel } from './ai-word-core.js';
+
+const ps = {
+  entries: [],
+  scope: 'song',
+  deck: null,
+  history: [],
+  idx: -1,
+  flipped: false,
+  loading: false,
+  analysis: new Map(),   // t -> { data } | { error } | { loading: true }
+};
+
+const script = () => state.settings.kanaScript || 'hiragana';
+const cur = () => ps.history[ps.idx] || null;
+
+function aiConfigOrGuide() {
+  const cfg = loadConfig();
+  if (!cfg.apiKey) {
+    toast('请先填写 AI API Key');
+    openAiSettings();
+    return null;
+  }
+  return cfg;
+}
+
+export async function openPractice() {
+  if (ps.scope === 'song' && !state.song) ps.scope = 'all';
+  $('#pr-scope').value = ps.scope;
+  await loadPracticeVocab();
+}
+
+async function loadPracticeVocab() {
+  if (ps.loading) return;
+  const sid = ps.scope === 'song' ? state.song?.id : 'all';
+  if (!sid) { setEmpty('还没有打开歌曲。可以在上方切换到「全部歌曲」。'); return; }
+  ps.loading = true;
+  setStatus('正在准备题目…');
+  try {
+    const res = await api.vocab(sid);
+    let entries = res.entries || [];
+    if (ps.scope === 'starred') entries = entries.filter(e => e.starred);
+    ps.entries = entries;
+  } catch (e) {
+    ps.entries = [];
+    setStatus('加载失败：' + e.message, { error: true });
+    setEmpty('题目加载失败，可稍后点「重抽」再试。');
+    ps.loading = false;
+    return;
+  }
+  ps.loading = false;
+  restart();
+}
+
+function restart() {
+  stopSpeech();
+  ps.deck = createDeck(ps.entries);
+  ps.history = [];
+  ps.idx = -1;
+  if (!ps.entries.length) {
+    setEmpty('这个词表里还没有可练习的单词（歌词分析完成后会自动出现）。');
+    setStatus('');
+    return;
+  }
+  $('#pr-empty').hidden = true;
+  $('#pr-card').hidden = false;
+    setStatus('按出现频率加权抽题：出现越多的词越常被抽到');
+  next();
+}
+
+function setEmpty(msg) {
+  const box = $('#pr-empty');
+  box.textContent = msg;
+  box.hidden = false;
+  $('#pr-card').hidden = true;
+  $('#pr-progress').textContent = '';
+}
+
+function setStatus(msg, { error = false } = {}) {
+  const el = $('#pr-status');
+  el.textContent = msg || '';
+  el.classList.toggle('error', !!error);
+}
+
+function next() {
+  if (!ps.deck) return;
+  stopSpeech();
+  if (ps.idx < ps.history.length - 1) {
+    ps.idx++;
+  } else {
+    const e = ps.deck.next();
+    if (!e) {
+      ps.deck.reset();
+      const again = ps.deck.next();
+      if (!again) { setEmpty('没有可练习的单词。'); return; }
+      ps.history = [];
+      ps.idx = -1;
+      ps.history.push(again);
+      ps.idx = 0;
+      setStatus('本轮已抽完，重新洗牌（仍按出现频率加权）');
+    } else {
+      ps.history.push(e);
+      ps.idx = ps.history.length - 1;
+    }
+  }
+  ps.flipped = false;
+  render();
+}
+
+function prev() {
+  if (ps.idx <= 0) { toast('已经是第一题'); return; }
+  stopSpeech();
+  ps.idx--;
+  ps.flipped = false;
+  render();
+}
+
+function flip() {
+  if (!cur()) return;
+  ps.flipped = !ps.flipped;
+  render();
+}
+
+function updateProgress() {
+  const e = cur();
+  const total = ps.deck?.total || ps.entries.length;
+  const remaining = ps.deck ? ps.deck.remaining : 0;
+  $('#pr-progress').textContent = e
+    ? `第 ${ps.idx + 1} 题 · 本轮剩 ${remaining} / ${total} 次`
+    : '';
+  $('#pr-prev').disabled = ps.idx <= 0;
+}
+
+function render() {
+  const e = cur();
+  const front = $('#pr-front');
+  const back = $('#pr-back');
+  const card = $('#pr-card');
+  updateProgress();
+  if (!e) { front.replaceChildren(); back.replaceChildren(); return; }
+  card.classList.toggle('flipped', ps.flipped);
+
+  front.replaceChildren(
+    h('div', { class: 'pr-word', lang: 'ja', html: rubyAllHTML(e.t, e.k, script(), escapeHTML) }),
+    h('div', { class: 'pr-hint muted small', text: '点击卡片 / 空格 翻面' }),
+  );
+  back.replaceChildren(...backParts(e));
+  front.hidden = ps.flipped;
+  back.hidden = !ps.flipped;
+    refreshAiBox();
+}
+
+function speakButton(text) {
+  const btn = h('button', { type: 'button', class: 'btn small ghost pr-say', text: '🔊 朗读', title: '朗读' });
+  btn.addEventListener('click', (ev) => { ev.stopPropagation(); speak(text); });
+  return btn;
+}
+
+function backParts(e) {
+  const hira = toHiragana(e.k || '');
+  const kata = toKatakana(e.k || '');
+  const romaji = e.r || (e.k ? kanaToRomaji(e.k) : '');
+  const meanings = h('div', { class: 'pr-mean' },
+    h('span', { class: 'pr-mean-text', lang: 'zh-CN', text: e.meaning || '还没有释义' }),
+    e.meaning ? h('span', { class: `vb-src ${e.meaningSource || ''}`, text: sourceLabel(e.meaningSource) }) : null,
+    canFillMeaning(e) ? aiMeaningButton(e) : null);
+
+  const songTitles = (e.songs || []).map(s => s.title).filter(Boolean);
+  const examples = (e.examples || []).slice(0, 3).map(x => {
+    const btn = h('button', { type: 'button', class: 'pr-ex', title: '跳到这句歌词', lang: 'ja' });
+    btn.innerHTML = highlightForm(x.text, x.form || e.t) + (x.zh ? `<span class="pr-ex-zh">${escapeHTML(x.zh)}</span>` : '');
+    btn.addEventListener('click', (ev) => { ev.stopPropagation(); jumpToLine(x.songId, x.lineId); });
+    return btn;
+  });
+
+  return [
+    h('div', { class: 'pr-head' },
+      h('span', { class: 'pr-word-sm', lang: 'ja', html: rubyAllHTML(e.t, e.k, script(), escapeHTML) }),
+      speakButton(e.base || e.t)),
+    h('div', { class: 'pr-reads' },
+      h('span', { class: 'vb-kana', lang: 'ja', title: '平假名', text: hira || '—' }),
+      h('span', { class: 'vb-kana kata', lang: 'ja', title: '片假名', text: kata || '—' }),
+      h('span', { class: 'vb-ro', title: '罗马音', text: romaji || '—' })),
+    meanings,
+    h('div', { class: 'pr-section-title', text: '出处歌词' }),
+    songTitles.length ? h('div', { class: 'pr-songs muted small', text: '出自：' + songTitles.join('、') }) : null,
+    examples.length ? h('div', { class: 'pr-exs' }, ...examples) : h('div', { class: 'muted small', text: '没有例句' }),
+    h('div', { class: 'pr-ai' }),
+  ].filter(Boolean);
+}
+
+function aiMeaningButton(e) {
+  const btn = h('button', { type: 'button', class: 'btn small ai-btn', text: 'AI 释义' });
+  btn.addEventListener('click', async (ev) => {
+    ev.stopPropagation();
+    const cfg = aiConfigOrGuide();
+    if (!cfg) return;
+    btn.disabled = true;
+    btn.textContent = '生成中…';
+    try {
+      const text = await requestWordMeaning(cfg, e);
+            if (!canFillMeaning(e)) { render(); return; }
+      e.meaning = text;
+      e.meaningSource = 'ai';
+      await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
+      render();
+    } catch (err) {
+      toast('AI 释义失败：' + err.message, { error: true });
+      btn.disabled = false;
+      btn.textContent = 'AI 释义';
+    }
+  });
+  return btn;
+}
+
+function analysisBox(e) {
+  const box = h('div', { class: 'pr-ai-body' });
+  const cached = ps.analysis.get(e.t);
+  if (cached?.loading) {
+    box.append(h('div', { class: 'muted small', text: 'AI 正在分析…' }));
+    return box;
+  }
+  if (cached?.error) {
+    box.append(
+      h('div', { class: 'error small', text: cached.error }),
+      analysisButton(e, '重新分析'),
+    );
+    return box;
+  }
+  if (cached?.data) {
+    const d = cached.data;
+    if (d.pos) box.append(row('词性', d.pos));
+    if (d.meaning) box.append(row('含义', d.meaning));
+    if (d.usages?.length) {
+      const list = h('div', { class: 'pr-ai-usages' });
+      for (const u of d.usages) {
+        list.append(h('div', { class: 'pr-ai-usage', lang: 'ja' },
+          h('span', { text: u.jp }),
+          u.kana ? h('span', { class: 'muted small', text: `（${u.kana}）` }) : null,
+          u.zh ? h('div', { class: 'muted small', lang: 'zh-CN', text: u.zh }) : null));
+      }
+      box.append(row('例句', list));
+    }
+    if (d.nuance) box.append(row('区别', d.nuance));
+    if (d.tip) box.append(row('记忆', d.tip));
+    box.append(analysisButton(e, '重新分析'));
+    return box;
+  }
+  box.append(analysisButton(e, 'AI 分析'));
+  return box;
+}
+
+function row(label, value) {
+  return h('div', { class: 'pr-ai-row' },
+    h('span', { class: 'pr-ai-label muted small', text: label }),
+    h('div', { class: 'pr-ai-value' }, typeof value === 'string' ? document.createTextNode(value) : value));
+}
+
+function analysisButton(e, text) {
+  const btn = h('button', { type: 'button', class: 'btn small ai-btn', text });
+  btn.addEventListener('click', (ev) => { ev.stopPropagation(); analyze(e); });
+  return btn;
+}
+
+async function analyze(e) {
+  const cfg = aiConfigOrGuide();
+  if (!cfg) return;
+  if (ps.analysis.get(e.t)?.loading) return;
+  ps.analysis.set(e.t, { loading: true });
+  if (cur() === e) refreshAiBox();
+  try {
+    const data = await requestWordAnalysis(cfg, e);
+    ps.analysis.set(e.t, { data });
+  } catch (err) {
+    ps.analysis.set(e.t, { error: 'AI 分析失败：' + err.message });
+  } finally {
+    if (cur() === e) refreshAiBox();
+  }
+}
+
+function refreshAiBox() {
+  const e = cur();
+  const box = $('#pr-back .pr-ai');
+  if (!e || !box) return;
+  box.replaceChildren(analysisBox(e));
+}
+
+function initVoice() {
+  const sel = $('#pr-voice');
+  sel.replaceChildren(...Object.entries(VOICES).map(([k, v]) => h('option', { value: k, text: v.label })));
+  sel.value = state.settings.voice || 'cn-default';
+  sel.addEventListener('change', () => bus.emit('settings:patch', { voice: sel.value }));
+}
+
+/** 设置变更后同步音色下拉（main.js 在应用设置时调用） */
+export function syncPracticeVoice() {
+  const sel = $('#pr-voice');
+  if (sel) sel.value = state.settings.voice || 'cn-default';
+}
+
+export function initPractice() {
+  initVoice();
+  $('#pr-card').addEventListener('click', flip);
+  $('#pr-next').addEventListener('click', next);
+  $('#pr-prev').addEventListener('click', prev);
+  $('#pr-restart').addEventListener('click', () => { if (ps.entries.length) restart(); else loadPracticeVocab(); });
+  $('#pr-scope').addEventListener('change', (ev) => { ps.scope = ev.target.value; loadPracticeVocab(); });
+  document.addEventListener('keydown', (ev) => {
+    if (state.appMode !== 'practice' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const t = ev.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (ev.key === ' ' || ev.code === 'Space' || ev.key === 'Enter') { ev.preventDefault(); flip(); }
+    else if (ev.key === 'ArrowRight') { ev.preventDefault(); next(); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }
+  });
+  bus.on('song:opened', () => { if (state.appMode === 'practice' && ps.scope === 'song') loadPracticeVocab(); });
+  bus.on('song:changed', debounce(() => {
+    if (state.appMode === 'practice' && ps.scope === 'song') loadPracticeVocab();
+  }, 800));
+}

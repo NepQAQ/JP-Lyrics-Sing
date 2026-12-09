@@ -1,12 +1,19 @@
 // 单词本：自动从歌词整理单词（vocab-core.js 按 line.words 统计，始终跟随你对分词 / 读音的编辑），
-// 显示 平假名 / 片假名 / 罗马音 / 原形 / 释义 / 例句；释义可自动机器翻译（复用 api.online.translate
-// 的 MyMemory 路径），也可手动修改（手动的不会被覆盖）。笔记存进设置（vocabNotes），随云同步传播。
+// 显示 平假名 / 片假名 / 罗马音 / 原形 / 释义 / 例句；释义可机器翻译（api.online.translate 的 MyMemory 路径）
+// 或由 AI 补全（复用 ai.js 的配置），也可手动修改（手动 / 已有释义不会被 AI 覆盖）。
+// 笔记存进设置（vocabNotes），随云同步传播。
 import { $, h, escapeHTML, toast, bus, debounce, downloadText } from './util.js';
-import { state, lineById } from './state.js';
+import { state } from './state.js';
 import { api } from './api.js';
-import { rubyHTML, toHiragana, toKatakana, kanaToRomaji } from './kana.js';
+import { rubyAllHTML, toHiragana, toKatakana, kanaToRomaji } from './kana.js';
 import { baseFormOf, ensureTokenizer } from './analyzer.js';
 import { speak } from './tts.js';
+import { highlightForm, jumpToLine } from './line-jump.js';
+import { loadConfig, openAiSettings } from './ai.js';
+import { requestWordMeaning } from './ai-client.js';
+import { canFillMeaning, meaningTargets, sourceLabel } from './ai-word-core.js';
+
+const AI_CONCURRENCY = 3;
 
 const vs = {
   entries: [],
@@ -14,6 +21,7 @@ const vs = {
   loading: false,
   translating: false,
   autoTried: new Set(),   // 本次会话已自动翻译过的歌曲
+  aiRun: null,            // { aborted, done, total }
 };
 
 function scopeSongId() {
@@ -74,6 +82,7 @@ function filtered() {
 }
 
 function renderVocab() {
+  syncAiFillButton();
   const box = $('#vb-list');
   if (vs.scope === 'song' && !state.song) {
     box.replaceChildren(h('div', { class: 'muted pad', text: '还没有打开歌曲。可以在上方切换到「全部歌曲」。' }));
@@ -107,7 +116,7 @@ function entryRow(e) {
   say.addEventListener('click', () => speak(e.base || e.t));
 
   const meaning = h('input', { class: 'input vb-mean', value: e.meaning || '', placeholder: '释义（可编辑，自动保存）', lang: 'zh-CN' });
-  const tag = h('span', { class: `vb-src ${e.meaningSource || ''}`, text: e.meaning ? (e.meaningSource === 'user' ? '手动' : '机翻') : '' });
+    const tag = h('span', { class: `vb-src ${e.meaningSource || ''}`, text: e.meaning ? sourceLabel(e.meaningSource) : '' });
   const saveMeaning = debounce(async () => {
     const v = meaning.value.trim();
     if (v === (e.meaning || '')) return;
@@ -118,6 +127,14 @@ function entryRow(e) {
     await saveNote(e, { meaning: v, source: 'user' });
   }, 600);
   meaning.addEventListener('input', saveMeaning);
+
+  const aiOne = h('button', {
+      type: 'button', class: 'tool vb-ai-one', title: '用 AI 补全这个词的释义',
+      html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3.5l1.6 4.2 4.2 1.6-4.2 1.6L12 15.1l-1.6-4.2L6.2 9.3l4.2-1.6z"/><path d="M18 15l.8 2.1 2.2.8-2.2.8L18 21l-.8-2.3-2.2-.8 2.2-.8z"/></svg>',
+    });
+  aiOne.disabled = !canFillMeaning(e);
+  if (!canFillMeaning(e)) aiOne.title = e.meaning ? '已有释义（AI 不会覆盖）' : '手动释义不会被覆盖';
+  aiOne.addEventListener('click', () => fillOneMeaning(e, aiOne));
 
   const examples = (e.examples || []).map(x => {
     const a = h('button', { type: 'button', class: 'vb-ex', title: '跳到这句歌词', lang: 'ja' });
@@ -131,7 +148,7 @@ function entryRow(e) {
   const parts = [
     h('div', { class: 'vb-head' },
       star,
-      h('span', { class: 'vb-word', lang: 'ja', html: rubyHTML(e.t, e.k, script, escapeHTML) }),
+      h('span', { class: 'vb-word', lang: 'ja', html: rubyAllHTML(e.t, e.k, script, escapeHTML) }),
       say,
       h('span', { class: 'vb-count muted small', text: `×${e.count}` }),
       e.edited ? h('span', { class: 'badge edit', title: '读音来自你编辑过的歌词', text: '已编辑' }) : null),
@@ -145,18 +162,12 @@ function entryRow(e) {
         e.altReadings?.length ? h('span', { text: `其它读法：${e.altReadings.join('、')}` }) : null,
         e.forms?.length ? h('span', { text: `歌词中：${e.forms.join('、')}` }) : null)
       : null,
-    h('div', { class: 'vb-mean-row' }, meaning, tag),
+    h('div', { class: 'vb-mean-row' }, meaning, tag, aiOne),
     examples.length ? h('div', { class: 'vb-exs' }, ...examples) : null,
     songs,
   ];
   row.append(...parts.filter(Boolean));
   return row;
-}
-
-function highlightForm(text, form) {
-  const i = text.indexOf(form);
-  if (i < 0) return escapeHTML(text);
-  return escapeHTML(text.slice(0, i)) + `<mark>${escapeHTML(form)}</mark>` + escapeHTML(text.slice(i + form.length));
 }
 
 async function saveNote(e, fields) {
@@ -170,6 +181,7 @@ async function saveNote(e, fields) {
 /** 批量机器翻译缺失的释义（动词 / 形容词用原形翻译，结果更像词典释义） */
 async function translateMissing({ auto = false } = {}) {
   if (vs.translating) return;
+  if (vs.aiRun) { if (!auto) toast('正在用 AI 补全释义，请先停止'); return; }
   const todo = vs.entries.filter(e => !e.meaning);
   if (!todo.length) { if (!auto) toast('所有单词都已有释义'); return; }
   vs.translating = true;
@@ -203,20 +215,108 @@ async function translateMissing({ auto = false } = {}) {
   }
 }
 
-async function jumpToLine(songId, lineId) {
-  bus.emit('app:mode', 'lyrics');
-  if (state.song?.id !== songId) {
-    bus.emit('song:open', songId);
-    await new Promise(r => {
-      const off = bus.on('song:opened', () => { off(); r(); });
-      setTimeout(r, 5000);
-    });
+/** AI 是否已配置；未配置时引导到 #dlg-ai */
+function aiConfigOrGuide() {
+  const cfg = loadConfig();
+  if (!cfg.apiKey) {
+    toast('请先填写 AI API Key');
+    openAiSettings();
+    return null;
   }
-  const line = lineById(lineId);
-  if (!line?._el) return;
-  line._el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  line._el.classList.add('flash-line');
-  setTimeout(() => line._el?.classList.remove('flash-line'), 2200);
+  return cfg;
+}
+
+async function requestMeaning(cfg, e, signal) {
+  return requestWordMeaning(cfg, e, { signal });
+}
+
+/** 单条 AI 补全释义；已有释义 / 手动释义一律不动 */
+async function fillOneMeaning(e, btn = null) {
+  if (!canFillMeaning(e)) return toast('该词已有释义，AI 不会覆盖');
+  const cfg = aiConfigOrGuide();
+  if (!cfg) return;
+  const status = $('#vb-status');
+  status.classList.remove('error');
+  status.textContent = `正在用 AI 补全「${e.t}」…`;
+  if (btn) btn.disabled = true;
+  try {
+    const text = await requestMeaning(cfg, e);
+    if (!canFillMeaning(e)) return;   // 期间被手动填写，尊重用户输入
+    e.meaning = text;
+    e.meaningSource = 'ai';
+    await saveNote(e, { meaning: text, source: 'ai' });
+    status.textContent = `「${e.t}」的释义：${text}`;
+    renderVocab();
+  } catch (err) {
+    status.classList.add('error');
+    status.textContent = 'AI 释义失败：' + err.message;
+  } finally {
+    if (btn) btn.disabled = !canFillMeaning(e);
+  }
+}
+
+/** 批量 AI 补全（并发上限 AI_CONCURRENCY，按钮再点一次 = 停止） */
+async function aiFillMissing() {
+  if (vs.aiRun) { vs.aiRun.aborted = true; vs.aiRun.ctrl.abort(); return; }
+  if (vs.translating) return toast('正在机翻释义，请等它结束');
+  const todo = meaningTargets(filtered());
+  if (!todo.length) return toast('当前列表的单词都已有释义');
+  const cfg = aiConfigOrGuide();
+  if (!cfg) return;
+  const run = { aborted: false, done: 0, failed: 0, total: todo.length, ctrl: new AbortController(), lastError: '' };
+  vs.aiRun = run;
+  const status = $('#vb-status');
+  status.classList.remove('error');
+  renderVocab();
+  const say = () => {
+    status.textContent = `AI 补全释义 ${run.done}/${run.total}…` + (run.failed ? `（${run.failed} 个失败）` : '');
+  };
+  say();
+  let cursor = 0;
+  const worker = async () => {
+    while (!run.aborted && cursor < todo.length) {
+      const e = todo[cursor++];
+      if (!canFillMeaning(e)) continue;
+      try {
+        const text = await requestMeaning(cfg, e, run.ctrl.signal);
+        if (run.aborted) return;
+        if (!canFillMeaning(e)) continue;
+        e.meaning = text;
+        e.meaningSource = 'ai';
+        await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
+        run.done++;
+      } catch (err) {
+        if (run.aborted || err.message === '已取消') return;
+        run.failed++;
+        run.lastError = err.message;
+      }
+      say();
+    }
+  };
+  try {
+    const n = Math.min(AI_CONCURRENCY, todo.length);
+    await Promise.all(Array.from({ length: n }, worker));
+  } finally {
+    vs.aiRun = null;
+    renderVocab();
+  }
+  if (run.aborted) {
+    status.textContent = `已停止，本次 AI 补全 ${run.done} 个`;
+  } else if (run.failed) {
+    status.classList.add('error');
+    status.textContent = `AI 补全 ${run.done} 个，${run.failed} 个失败：${run.lastError}`;
+  } else {
+    status.textContent = `AI 已补全 ${run.done} 个释义（可手动修改，修改后标记为「手动」）`;
+  }
+}
+
+function syncAiFillButton() {
+  const btn = $('#vb-ai-fill');
+  if (!btn) return;
+  const running = !!vs.aiRun;
+  btn.textContent = running ? '停止 AI 补全' : 'AI 补全释义';
+  btn.classList.toggle('on', running);
+  btn.disabled = !running && vs.translating;
 }
 
 function exportCsv() {
@@ -236,6 +336,7 @@ export function initVocab() {
   $('#vb-sort').addEventListener('change', renderVocab);
   $('#vb-refresh').addEventListener('click', loadVocab);
   $('#vb-translate').addEventListener('click', () => translateMissing());
+  $('#vb-ai-fill').addEventListener('click', aiFillMissing);
   $('#vb-export').addEventListener('click', exportCsv);
   bus.on('song:opened', () => { if (document.body.dataset.app === 'vocab' && vs.scope === 'song') loadVocab(); });
 }

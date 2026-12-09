@@ -172,7 +172,7 @@ textarea.input { resize: vertical; line-height: 1.6; }
 .tl-badge:empty { display: none; }
 .tl-badge[data-tl="synthetic"] { color: var(--warn); border-color: currentColor; }
 .top-actions { display: flex; align-items: center; gap: 2px; }
-body[data-app="study"] .lyrics-only, body[data-app="vocab"] .lyrics-only { display: none; }
+body[data-app="practice"] .lyrics-only, body[data-app="vocab"] .lyrics-only { display: none; }
 
 .popover {
   position: fixed; z-index: 60; background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
@@ -240,7 +240,7 @@ body.sidebar-open .sidebar { width: var(--sidebar-w); }
 
 /* ---------------------------------------------------------------- 歌词 */
 .lyrics { position: absolute; inset: 0; overflow-y: auto; padding: 0 20px; scroll-behavior: smooth; outline: none; }
-body[data-app="study"] .lyrics, body[data-app="vocab"] .lyrics { display: none; }
+body[data-app="practice"] .lyrics, body[data-app="vocab"] .lyrics { display: none; }
 .spacer.top { height: 22vh; }
 .spacer.bottom { height: 50vh; }
 body.mode-read .spacer.top { height: 24px; }
@@ -429,21 +429,58 @@ body.editing .topbar { box-shadow: inset 0 -2px 0 var(--accent); }
 .empty-card p { color: var(--text-2); }
 .empty-actions { display: flex; gap: 8px; justify-content: center; margin: 16px 0 8px; flex-wrap: wrap; }
 
-/* ---------------------------------------------------------------- 学习模式 */
-.study { position: absolute; inset: 0; overflow-y: auto; padding: 20px; display: none; }
-body[data-app="study"] .study { display: block; }
-.study-panel { max-width: 900px; margin: 0 auto 16px; display: grid; gap: 10px; }
-.study-panel textarea {
-  width: 100%; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface);
-  font-family: var(--font-jp); font-size: 16px; resize: vertical; outline: none;
+/* ---------------------------------------------------------------- 卡片练习 */
+.practice { position: absolute; inset: 0; overflow-y: auto; padding: 16px 20px 40px; display: none; }
+body[data-app="practice"] .practice { display: block; }
+.pr-toolbar {
+  max-width: 900px; margin: 0 auto 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
 }
-.study-panel textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.study-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.study-actions .select { margin-left: auto; max-width: 280px; }
+.pr-toolbar .select { max-width: 200px; }
+.pr-voice { max-width: 160px; }
+.pr-spacer { flex: 1 1 auto; }
+.pr-progress { white-space: nowrap; }
+.pr-stage { max-width: 900px; margin: 0 auto; }
+.pr-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 22px;
+  box-shadow: 0 6px 22px rgb(0 0 0 / 6%); cursor: pointer; outline: none; min-height: 220px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.pr-card:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); border-color: var(--accent); }
+.pr-face { display: grid; gap: 12px; }
+.pr-front { place-items: center; gap: 18px; padding: 26px 0; }
+.pr-word { font-family: var(--font-jp); font-size: 42px; line-height: 1.6; text-align: center; }
+.pr-word ruby rt, .pr-word-sm ruby rt { font-size: 0.42em; color: var(--text-2); font-weight: 500; }
+.pr-hint { text-align: center; }
+.pr-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pr-word-sm { font-family: var(--font-jp); font-size: 24px; line-height: 1.6; }
+.pr-reads { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; color: var(--text-2); }
+.pr-mean { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 16px; }
+.pr-meaning-text { font-size: 16px; }
+.pr-mean-text :where(.muted) { color: var(--muted); }
+.pr-section-title { font-size: 12px; color: var(--muted); margin-top: 4px; letter-spacing: .04em; }
+.pr-songs { margin-bottom: 2px; }
+.pr-exs { display: grid; gap: 6px; }
+.pr-ex {
+  display: block; width: 100%; text-align: left; background: var(--surface-2, rgb(0 0 0 / 3%));
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-family: var(--font-jp);
+  font-size: 14.5px; line-height: 1.5; color: inherit; cursor: pointer;
+}
+.pr-ex:hover { border-color: var(--accent); }
+.pr-ex mark { background: var(--accent-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+.pr-ex-zh { display: block; font-family: var(--font); font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.pr-ai { display: grid; gap: 8px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.pr-ai-body { display: grid; gap: 8px; justify-items: start; }
+.pr-ai-row { display: grid; grid-template-columns: 44px 1fr; gap: 8px; align-items: start; }
+.pr-ai-label { padding-top: 2px; }
+.pr-ai-value { font-size: 14px; line-height: 1.55; }
+.pr-ai-usages { display: grid; gap: 6px; }
+.pr-ai-usage { font-family: var(--font-jp); font-size: 14px; }
+.pr-empty { max-width: 640px; margin: 18vh auto 0; text-align: center; }
+.ai-btn { border-color: var(--accent); color: var(--accent); }
+.ai-btn.on { background: var(--accent); color: #fff; }
+.vb-src.ai { color: var(--accent); border-color: var(--accent); }
 .status-line { font-size: 12.5px; color: var(--muted); min-height: 18px; }
 .status-line.error { color: var(--danger); }
-.study-results { max-width: 900px; margin: 0 auto; }
-.study-line { cursor: default; }
 
 /* ---------------------------------------------------------------- 播放条 */
 .player {
@@ -715,6 +752,16 @@ body.editing .spacer.bottom { height: 60vh; }
   .wrow, .wrow.wm { grid-template-columns: 1fr 1fr; }
   .wrow .wt { grid-column: 1 / -1; }
   .dict-form, .dict-row { grid-template-columns: 1fr 1fr; }
+    .practice { padding: 10px 10px 28px; }
+    .pr-toolbar { gap: 6px; margin-bottom: 10px; }
+    .pr-toolbar .select { max-width: none; flex: 1 1 120px; }
+    .pr-toolbar .pr-voice { flex: 0 1 auto; max-width: 52%; }
+    .pr-toolbar .btn { flex: 0 0 auto; }
+    .pr-card { padding: 14px; border-radius: 14px; }
+    .pr-front { padding: 14px 0; }
+    .pr-word { font-size: 32px; }
+    .pr-word-sm { font-size: 20px; }
+    .pr-ai-row { grid-template-columns: 1fr; gap: 2px; }
 }
 
 @media (max-width: 720px) and (orientation: portrait) {
@@ -771,6 +818,8 @@ body[data-app="vocab"] .vocab { display: block; }
 .vb-extra { display: flex; gap: 10px; flex-wrap: wrap; }
 .vb-mean-row { display: flex; gap: 6px; align-items: center; }
 .vb-mean { min-height: 30px; padding: 4px 8px; }
+.vb-ai-one { flex: none; }
+.vb-ai-one:disabled { opacity: .35; cursor: default; }
 .vb-src { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 .vb-src.user { color: var(--accent); }
 .vb-exs { display: grid; gap: 3px; }

@@ -157,9 +157,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* 模式切换：歌词 / 学习 / 单词本 面板入场（display 切换时自动触发） */
+  /* 模式切换：歌词 / 练习 / 单词本 面板入场（display 切换时自动触发） */
   body[data-app="lyrics"] .lyrics,
-  body[data-app="study"] .study,
+  body[data-app="practice"] .practice,
   body[data-app="vocab"] .vocab { animation: jpls-view-in .28s cubic-bezier(.2, .75, .25, 1); }
 
   /* 弹层：从右上角轻微放大 + 淡入（设置 / 更多 / 主题 / 账号） */

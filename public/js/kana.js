@@ -180,13 +180,43 @@ export function splitReading(surface, reading, cuts) {
   return parts;
 }
 
-/** 渲染词的注音 HTML（rt 按设置转平/片假名） */
+/** 渲染词的注音 HTML（rt 按设置转平/片假名，只给汉字注音） */
 export function rubyHTML(surface, reading, script = 'hiragana', esc = (s) => s) {
   const segs = alignRuby(surface, reading);
   return segs.map(seg => {
     if (!seg.rt) return esc(seg.b);
     const rt = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
     return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
+  }).join('');
+}
+
+const isKanaChar = (c) => /^[ぁ-ゖァ-ヺーゝゞヽヾ]$/.test(c);
+
+/**
+ * 整词逐字注音：除了汉字分片，假名分片也用自身读音（按 script 转平/片）作为 rt，
+ * 让单词本里每一个字上方都有读音，纯假名词也有 rt。符号 / 拉丁字母不注音。
+ *   rubyAllHTML('触った', 'さわった') → <ruby>触<rt>さわ</rt></ruby><ruby>った<rt>った</rt></ruby>
+ *   rubyAllHTML('ドア', 'ドア', 'hiragana') → <ruby>ドア<rt>どあ</rt></ruby>
+ */
+export function rubyAllHTML(surface, reading, script = 'hiragana', esc = (s) => s) {
+  const segs = alignRuby(surface, reading);
+  return segs.map(seg => {
+    if (seg.rt) {
+      const rt = script === 'katakana' ? toKatakana(seg.rt) : toHiragana(seg.rt);
+      return `<ruby>${esc(seg.b)}<rt>${esc(rt)}</rt></ruby>`;
+    }
+    const runs = [];
+    for (const ch of seg.b) {
+      const kana = isKanaChar(ch);
+      const last = runs[runs.length - 1];
+      if (last && last.kana === kana) last.text += ch;
+      else runs.push({ kana, text: ch });
+    }
+    return runs.map(run => {
+      if (!run.kana) return esc(run.text);
+      const rt = script === 'katakana' ? toKatakana(run.text) : toHiragana(run.text);
+      return `<ruby>${esc(run.text)}<rt>${esc(rt)}</rt></ruby>`;
+    }).join('');
   }).join('');
 }
 

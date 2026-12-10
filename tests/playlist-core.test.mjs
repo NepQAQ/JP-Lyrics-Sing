@@ -9,6 +9,8 @@ import {
   makePlaylistFromDetail, applyTrackMeta, missingMetaIds, playlistImportStats,
   updatePlaylistTrack, buildImportPlan, classifyImportError, backoffDelay,
   mergePlaylists, compactPlaylistsForStorage, totalPlaylistTracks,
+  createLocalPlaylist, addSongToPlaylist, addTrackToPlaylist, removePlaylistTrack, reorderPlaylistTracks,
+  deduplicatePlaylist, sortedPlaylistTracks,
 } from '../public/js/playlist-core.js';
 
 const t = (id, status = 'pending', extra = {}) => ({
@@ -205,4 +207,68 @@ test('compactPlaylistsForStorage：超限时按最旧优先降级为仅 id，不
 test('compactPlaylistsForStorage：体积充足时原样返回', () => {
   const docs = [{ id: 'a', tracks: [t(1)] }];
   assert.deepEqual(compactPlaylistsForStorage(docs), docs);
+});
+
+test('自建歌单添加歌曲，手动重排不影响添加顺序或读音顺序', () => {
+  let doc = createLocalPlaylist('收藏', 'local:1');
+  doc = addSongToPlaylist(doc, { id: 's1', source: 'local', title: '海' });
+  doc = addSongToPlaylist(doc, { id: 's2', source: 'netease', sourceId: '23', title: '空' });
+  assert.equal(addSongToPlaylist(doc, { id: 'other', source: 'netease', sourceId: '23' }), doc);
+  doc = reorderPlaylistTracks(doc, [1, 0]);
+  assert.deepEqual(sortedPlaylistTracks(doc).map(({ track }) => track.id), ['23', 'local:s1']);
+  assert.deepEqual(sortedPlaylistTracks({ ...doc, sortMode: 'added' }).map(({ track }) => track.id), ['local:s1', '23']);
+  assert.deepEqual(sortedPlaylistTracks({ ...doc, sortMode: 'reading' }, new Map([['海', 'うみ'], ['空', 'そら']]))
+    .map(({ track }) => track.id), ['local:s1', '23']);
+  assert.throws(() => reorderPlaylistTracks(doc, [0, 0]), /排序无效/);
+});
+
+test('移除和去重后云合并不会复活旧曲目，同时保留另一设备的导入进度', () => {
+  const old = makePlaylistFromDetail(detail([1, 2, 2, 3]));
+  const cleaned = deduplicatePlaylist(old);
+  const edited = removePlaylistTrack(cleaned, 0);
+  const stale = updatePlaylistTrack(old, '3', { status: 'imported', localId: 's3' });
+  stale.updatedAt = edited.updatedAt + 1;
+  const [merged] = mergePlaylists([edited], [stale]);
+  assert.deepEqual(merged.tracks.map((track) => track.id), ['2', '3']);
+  assert.equal(merged.tracks[1].localId, 's3');
+  assert.equal(merged.tracks[1].status, 'imported');
+});
+
+test('重新读取网易云歌单保留手动顺序、移除和其他来源歌曲，只追加上游新歌', () => {
+  let doc = makePlaylistFromDetail(detail([1, 2, 3]));
+  doc = removePlaylistTrack(doc, 1);
+  doc = addSongToPlaylist(doc, { id: 'local-song', source: 'local', title: '本地歌' });
+  doc = reorderPlaylistTracks(doc, [2, 1, 0]);
+  const refreshed = makePlaylistFromDetail(detail([1, 2, 3, 4]), doc);
+  assert.deepEqual(refreshed.tracks.map((track) => track.id), ['local:local-song', '3', '1', '4']);
+  assert.ok(refreshed.tracksEditedAt > doc.tracksEditedAt);
+  assert.deepEqual(sortedPlaylistTracks({ ...refreshed, sortMode: 'added' }).map(({ track }) => track.id),
+    ['1', '3', 'local:local-song', '4']);
+  const [merged] = mergePlaylists([refreshed], [{ ...doc, updatedAt: refreshed.updatedAt + 1 }]);
+  assert.deepEqual(merged.tracks.map((track) => track.id), ['local:local-song', '3', '1', '4']);
+});
+
+test('跨来源去重只按稳定身份匹配，压缩保留自建歌曲元数据和添加顺序', () => {
+  const song = { id: 's1', source: 'netease', sourceId: '23', title: '同名歌' };
+  const doc = { id: 'a', tracks: [
+    t(23, 'imported', { localId: 's1', addedOrder: 0 }),
+    t('local:s1', 'imported', { localId: 's1', addedOrder: 1 }),
+    t('local:s2', 'imported', { localId: 's2', title: '同名歌', addedOrder: 2 }),
+  ] };
+  const clean = deduplicatePlaylist(doc, [song]);
+  assert.deepEqual(clean.tracks.map((track) => track.id), ['23', 'local:s2']);
+  const [slim] = compactPlaylistsForStorage([clean], 1);
+  assert.equal(slim.tracks[1].title, '同名歌');
+  assert.equal(slim.tracks[1].addedOrder, 2);
+  assert.deepEqual(missingMetaIds({ tracks: [{ id: 'local:s2', title: '' }, { id: '23', title: '' }] }), ['23']);
+});
+
+test('未导入网易云曲目可加入自建歌单并保持待导入状态', () => {
+  const source = makePlaylistFromDetail(detail([12]));
+  let doc = createLocalPlaylist('新歌单', 'local:1');
+  doc = addTrackToPlaylist(doc, source.tracks[0]);
+  assert.equal(doc.tracks[0].id, '12');
+  assert.equal(buildImportPlan(doc)[0].status, 'pending');
+  assert.equal(addTrackToPlaylist(doc, source.tracks[0]), doc);
+  assert.throws(() => addTrackToPlaylist(doc, { id: 'local:missing' }), /尚未同步/);
 });

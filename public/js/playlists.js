@@ -15,6 +15,8 @@ import {
   makePlaylistFromDetail, applyTrackMeta, missingMetaIds, playlistImportStats,
   updatePlaylistTrack, buildImportPlan, classifyImportError, backoffDelay,
   withImportState, compactPlaylistsForStorage, totalPlaylistTracks,
+  createLocalPlaylist, addSongToPlaylist, addTrackToPlaylist, trackMatchesSong, removePlaylistTrack,
+  reorderPlaylistTracks, deduplicatePlaylist,
 } from './playlist-core.js';
 
 const { delayMs, maxRetries, trackBatch, maxTotalTracks } = PLAYLIST_LIMITS;
@@ -49,7 +51,7 @@ function schedulePersist() {
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    void persistNow();
+    void persistNow().catch((e) => toast('歌单进度保存失败：' + str(e?.message || e), { error: true }));
   }, 1200);
 }
 
@@ -57,16 +59,17 @@ async function persistNow() {
   if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
   // 落盘时做体积保护；内存里的 docs 保持完整元数据，UI 不受影响
   const compacted = compactPlaylistsForStorage(docs);
-  try {
-    await api.saveSettings({ playlists: compacted });
-  } catch (e) {
-    console.warn('歌单进度保存失败', e);
-  }
+  await api.saveSettings({ playlists: compacted });
 }
 
 async function setActivePlaylist(id) {
+  try {
+    await api.saveSettings({ activePlaylistId: id });
+  } catch (e) {
+    toast('切换歌单失败：' + str(e?.message || e), { error: true });
+    throw e;
+  }
   state.settings.activePlaylistId = id;
-  try { await api.saveSettings({ activePlaylistId: id }); } catch { /* 忽略 */ }
   renderPlaylistBar();
   renderProgress();
   bus.emit('library:refresh');
@@ -88,23 +91,23 @@ export function renderPlaylistBar() {
   const all = h('button', {
     type: 'button', class: `pl-chip${activeId ? '' : ' active'}`, text: '曲库',
     title: '显示全部曲库',
-    onclick: () => void setActivePlaylist(''),
+    onclick: () => { void setActivePlaylist('').catch(() => {}); },
   });
   const chips = visiblePlaylists(docs).map((p) => {
     const st = playlistImportStats(p);
     const chip = h('button', {
       type: 'button',
       class: `pl-chip${activeId === str(p.id) ? ' active' : ''}`,
-      title: `${p.name} · ${p.creator || '网易云'} · ${st.total} 首 · 已导入 ${st.imported}`,
+      title: `${p.name} · ${p.creator || (p.source === 'local' ? '自建' : '网易云')} · ${st.total} 首 · 已导入 ${st.imported}`,
       html: `<span class="pl-chip-name">${escapeHTML(p.name)}</span><span class="pl-chip-count">${st.total}</span>`,
-      onclick: () => void setActivePlaylist(str(p.id)),
+      onclick: () => { void setActivePlaylist(str(p.id)).catch(() => {}); },
       oncontextmenu: (e) => { e.preventDefault(); openPlaylistDialog('manage'); },
     });
     return chip;
   });
   const add = h('button', {
     type: 'button', class: 'pl-chip pl-chip-add', text: '＋ 歌单',
-    title: '导入网易云公开歌单（链接 / 关键词搜索）',
+    title: '新建歌单或导入网易云公开歌单',
     onclick: () => openPlaylistDialog('link'),
   });
   bar.replaceChildren(all, ...chips, add);
@@ -243,8 +246,9 @@ export async function runPlaylistImport(playlistId, { includeFailed = false, sin
       const cur = docs.find((d) => d.id === first.id);
       const track = (cur?.tracks || []).find((t) => str(t.id) === str(target.id));
       if (!track || (track.status === 'imported' && !singleTrackId)) continue;
-      const { patch } = await importOne(track);
-      commitDoc(updatePlaylistTrack(cur, target.id, patch), { refresh: true });
+        const { patch } = await importOne(track);
+        const latest = docs.find((d) => d.id === first.id);
+        if (latest) commitDoc(updatePlaylistTrack(latest, target.id, patch), { refresh: true });
       await sleep(delayMs);
     }
   } finally {
@@ -256,13 +260,17 @@ export async function runPlaylistImport(playlistId, { includeFailed = false, sin
     cancelled = false;
     currentPlaylistId = '';
     endBulkImport();
-    await persistNow();
+    let saved = true;
+    try { await persistNow(); } catch (e) {
+      saved = false;
+      toast('歌单进度保存失败：' + str(e?.message || e), { error: true });
+    }
     bus.emit('library:refresh');
     renderPlaylistBar();
     renderProgress();
     renderManage();
     const st = last ? playlistImportStats(last) : null;
-    if (st && st.total) {
+    if (saved && st && st.total) {
       toast(`歌单导入完成：成功 ${st.imported}、失败 ${st.failed}、无歌词 ${st.noLyric}`);
     }
   }
@@ -270,7 +278,90 @@ export async function runPlaylistImport(playlistId, { includeFailed = false, sin
 
 // ---------------------------------------------------------------- 添加 / 删除 / 管理
 
+function assertEditable() {
+  if (running) throw new Error('歌单导入期间请先停止导入，再编辑歌单');
+}
+
+async function saveEditedDocs(next) {
+  assertEditable();
+  if (totalPlaylistTracks(next) > maxTotalTracks) throw new Error(`所有歌单累计不能超过 ${maxTotalTracks} 首`);
+  const compacted = compactPlaylistsForStorage(next);
+  if (JSON.stringify(compacted).length > PLAYLIST_LIMITS.maxConfigBytes) {
+    throw new Error('歌单数据过大，请先移除部分歌单或曲目');
+  }
+  await api.saveSettings({ playlists: compacted });
+  docs = next;
+  state.settings.playlists = docs;
+  renderPlaylistBar();
+  renderManage();
+  renderProgress();
+  bus.emit('library:refresh');
+}
+
+async function editPlaylist(id, edit) {
+  assertEditable();
+  const doc = docs.find((d) => d.id === str(id) && !d.deleted);
+  if (!doc) throw new Error('歌单不存在');
+  const next = edit(doc);
+  if (next !== doc) await saveEditedDocs(docs.map((d) => d === doc ? next : d));
+  return next;
+}
+
+export async function setPlaylistSort(id, sortMode) {
+  if (!['manual', 'reading', 'added'].includes(sortMode)) throw new Error('无效的排序方式');
+  await editPlaylist(id, (doc) => ({ ...doc, sortMode, updatedAt: Math.max(Date.now(), Number(doc.updatedAt) + 1) }));
+}
+
+export async function reorderPlaylist(id, indices) {
+  await editPlaylist(id, (doc) => reorderPlaylistTracks(doc, indices));
+}
+
+export async function removeTrackFromPlaylist(id, index) {
+  await editPlaylist(id, (doc) => removePlaylistTrack(doc, index));
+}
+
+export async function removePlaylistDuplicates(id) {
+  let count = 0;
+  await editPlaylist(id, (doc) => {
+    const next = deduplicatePlaylist(doc, state.songs);
+    count = doc.tracks.length - next.tracks.length;
+    return next;
+  });
+  return count;
+}
+
+export function openSongPlaylistPicker(song, track = null) {
+  const dlg = $('#dlg-playlist-picker');
+  const list = $('#pl-picker-list');
+  const playlists = visiblePlaylists(docs);
+  $('#pl-picker-title').textContent = `添加「${song?.title || track?.title || '未命名'}」到歌单`;
+  list.replaceChildren(...playlists.map((doc) => {
+    const exists = (doc.tracks || []).some((item) => song
+      ? trackMatchesSong(item, song)
+      : str(item.id) === str(track?.id) || Boolean(track?.localId && item.localId === track.localId));
+    const checkbox = h('input', { type: 'checkbox', value: doc.id, disabled: exists });
+    return h('label', { class: 'pl-picker-option' }, checkbox,
+      h('span', { text: `${doc.name}${exists ? '（已在歌单中）' : ''}` }));
+  }));
+  if (!playlists.length) list.append(h('div', { class: 'muted', text: '还没有歌单，请先在「＋ 歌单」中创建。' }));
+  const form = $('#pl-picker-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const selected = new Set([...list.querySelectorAll('input:checked')].map((input) => input.value));
+    if (!selected.size) { toast('请先选择歌单'); return; }
+    try {
+      assertEditable();
+      await saveEditedDocs(docs.map((doc) => selected.has(str(doc.id))
+        ? (song ? addSongToPlaylist(doc, song) : addTrackToPlaylist(doc, track)) : doc));
+      dlg.close();
+      toast(`已添加到 ${selected.size} 个歌单`);
+    } catch (err) { toast('添加失败：' + str(err?.message || err), { error: true }); }
+  };
+  dlg.showModal();
+}
+
 async function upsertPlaylist(detail) {
+  assertEditable();
   const existing = docs.find((d) => d.id === str(detail.id));
   const next = makePlaylistFromDetail(detail, existing || null);
   if (!next) throw new Error('歌单 ID 无效');
@@ -278,10 +369,8 @@ async function upsertPlaylist(detail) {
   if (totalPlaylistTracks([...rest, next]) > maxTotalTracks) {
     throw new Error(`所有歌单累计曲目超过 ${maxTotalTracks} 首上限，请先删除部分歌单`);
   }
-  docs = [...rest, next];
-  state.settings.playlists = docs;
+  await saveEditedDocs([...rest, next]);
   await setActivePlaylist(next.id);
-  await persistNow();
   renderPlaylistBar();
   renderManage();
   bus.emit('library:refresh');
@@ -293,12 +382,10 @@ async function deletePlaylist(id) {
   if (!doc) return;
   if (!confirm(`从歌单列表移除「${doc.name}」？\n（已导入曲库的歌曲不会被删除）`)) return;
   // 保留墓碑，保证其它设备上的同一歌单也会被移除
-  docs = docs.map((d) => (d.id === doc.id ? { ...d, deleted: true, updatedAt: Date.now() } : d));
-  state.settings.playlists = docs;
+  await saveEditedDocs(docs.map((d) => (d.id === doc.id ? { ...d, deleted: true, updatedAt: Math.max(Date.now(), Number(d.updatedAt) + 1) } : d)));
   if (str(state.settings.activePlaylistId) === doc.id) {
     await setActivePlaylist('');
   }
-  await persistNow();
   renderPlaylistBar();
   renderManage();
   bus.emit('library:refresh');
@@ -314,18 +401,31 @@ function managementRow(doc) {
     b.addEventListener('click', onclick);
     buttons.append(b);
   };
-  addBtn(st.pending ? '开始导入' : '续跑未导入', 'primary',
+  if (doc.source === 'netease' || st.pending || st.failed) {
+    addBtn(st.pending ? '开始导入' : '续跑未导入', 'primary',
     () => void runPlaylistImport(doc.id), running || !st.pending);
-  addBtn(`重试失败 (${st.failed})`, '',
+    addBtn(`重试失败 (${st.failed})`, '',
     () => void runPlaylistImport(doc.id, { includeFailed: true }), running || !st.failed);
-  addBtn('重新读取', 'ghost', async () => {
+  }
+  if (doc.source === 'netease') {
+    addBtn('重新读取', 'ghost', async () => {
+      try {
+        const detail = await api.online.playlist(doc.id);
+        await upsertPlaylist(detail);
+        toast('已重新读取歌单曲目');
+      } catch (e) { toast('重新读取失败：' + str(e?.message || e), { error: true }); }
+    }, running);
+  }
+  addBtn('重命名', 'ghost', async () => {
+    const name = prompt('歌单名称', doc.name);
+    if (name === null) return;
+    if (!name.trim()) { toast('歌单名称不能为空', { error: true }); return; }
     try {
-      const detail = await api.online.playlist(doc.id);
-      await upsertPlaylist(detail);
-      toast('已重新读取歌单曲目');
-    } catch (e) { toast('重新读取失败：' + str(e?.message || e), { error: true }); }
+      await editPlaylist(doc.id, (current) => ({ ...current, name: name.trim(), customName: true, updatedAt: Math.max(Date.now(), Number(current.updatedAt) + 1) }));
+      toast('歌单已重命名');
+    } catch (e) { toast('重命名失败：' + str(e?.message || e), { error: true }); }
   }, running);
-  addBtn('移除', 'ghost', () => void deletePlaylist(doc.id), running);
+  addBtn('移除', 'ghost', () => { void deletePlaylist(doc.id).catch((e) => toast('移除失败：' + str(e?.message || e), { error: true })); }, running);
   return h('div', {
     class: 'pl-row',
     html: `<div class="pl-row-main">
@@ -340,7 +440,7 @@ export function renderManage() {
   if (!box) return;
   const list = visiblePlaylists(docs);
   if (!list.length) {
-    box.replaceChildren(h('div', { class: 'muted pad', text: '还没有歌单。用「粘贴链接」或「搜索歌单」添加网易云公开歌单。' }));
+    box.replaceChildren(h('div', { class: 'muted pad', text: '还没有歌单。可新建歌单，或添加网易云公开歌单。' }));
     return;
   }
   box.replaceChildren(...list.map(managementRow));
@@ -447,6 +547,18 @@ export function initPlaylists() {
   $('#pl-close').addEventListener('click', () => $('#dlg-playlist').close());
   $('#pl-link-form').addEventListener('submit', (e) => { e.preventDefault(); void addByLink(); });
   $('#pl-search-form').addEventListener('submit', (e) => { e.preventDefault(); void doPlaylistSearch(); });
+  $('#pl-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      assertEditable();
+      const doc = createLocalPlaylist($('#pl-create-name').value, `local:${crypto.randomUUID()}`);
+      await saveEditedDocs([...docs, doc]);
+      await setActivePlaylist(doc.id);
+      $('#pl-create-name').value = '';
+      $('#dlg-playlist').close();
+      toast(`已创建「${doc.name}」`);
+    } catch (err) { toast('创建歌单失败：' + str(err?.message || err), { error: true }); }
+  });
   $('#pl-pause').addEventListener('click', () => setPaused(!paused));
   $('#pl-cancel').addEventListener('click', stopQueue);
   $('#pl-start').addEventListener('click', (e) => {

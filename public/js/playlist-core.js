@@ -67,12 +67,17 @@ export function makePlaylistFromDetail(detail, existing = null) {
   const ids = (Array.isArray(src.trackIds) && src.trackIds.length)
     ? src.trackIds.map(str)
     : [...byId.keys()];
-  const tracks = ids.map((tid, index) => {
+  let structureChanged = false;
+  let nextAddedOrder = (existing?.tracks || []).reduce((max, track, i) =>
+    Math.max(max, Number.isFinite(track.addedOrder) ? track.addedOrder : i), -1) + 1;
+  let tracks = ids.map((tid, index) => {
     const d = byId.get(tid) || {};
     const old = oldById.get(tid) || {};
     return {
       id: tid,
       index,
+      addedOrder: Number.isFinite(old.addedOrder) ? old.addedOrder
+        : existing && !old.id ? nextAddedOrder++ : index,
       title: str(d.title || old.title),
       artist: str(d.artist || old.artist),
       album: str(d.album || old.album),
@@ -83,15 +88,37 @@ export function makePlaylistFromDetail(detail, existing = null) {
       error: str(old.error),
     };
   });
+  if (existing?.tracksEditedAt) {
+    const freshById = new Map(tracks.map((t) => [str(t.id), t]));
+    const removed = new Set(existing.removedTrackIds || []);
+    const oldTracks = Array.isArray(existing.tracks) ? existing.tracks : [];
+    tracks = oldTracks.map((old) => {
+      const fresh = freshById.get(str(old.id)) || {};
+      return { ...fresh, ...old, title: old.title || fresh.title || '',
+        artist: old.artist || fresh.artist || '', album: old.album || fresh.album || '',
+        duration: num(old.duration || fresh.duration) };
+    });
+    const existingIds = new Set(tracks.map((t) => str(t.id)));
+    let nextOrder = Math.max(-1, ...tracks.map((t, i) => Number.isFinite(t.addedOrder) ? t.addedOrder : i)) + 1;
+    for (const track of freshById.values()) {
+      if (!existingIds.has(str(track.id)) && !removed.has(str(track.id))) {
+        tracks.push({ ...track, addedOrder: nextOrder++ });
+        structureChanged = true;
+      }
+    }
+  }
+  const updatedAt = structureChanged ? Math.max(now(), num(existing?.updatedAt) + 1) : now();
   return {
+    ...(existing || {}),
     id,
     source: str(src.source || 'netease'),
-    name: str(src.name || existing?.name) || `歌单 ${id}`,
+    name: str((existing?.customName && existing.name) || src.name || existing?.name) || `歌单 ${id}`,
     cover: str(src.cover || existing?.cover),
     creator: str(src.creator || existing?.creator),
-    trackCount: num(src.trackCount) || tracks.length,
+    trackCount: tracks.length,
     createdAt: num(existing?.createdAt) || now(),
-    updatedAt: now(),
+    updatedAt,
+    ...(structureChanged ? { tracksEditedAt: updatedAt } : {}),
     deleted: false,
     tracks,
     import: {
@@ -124,7 +151,7 @@ export function applyTrackMeta(doc, metas) {
 /** 需要补元数据的 id（歌单详情被截断，或存储降级后只剩 id）。 */
 export function missingMetaIds(doc) {
   return (Array.isArray(doc?.tracks) ? doc.tracks : [])
-    .filter((t) => !t.title)
+    .filter((t) => !t.title && /^\d{1,20}$/.test(str(t.id)))
     .map((t) => str(t.id));
 }
 
@@ -185,8 +212,10 @@ export function withImportState(doc, state) {
 
 /** 两设备上的同一歌单合并：整体取较新版本，但 tracks 按 id 补齐 localId / 已导入状态。 */
 function mergePlaylistPair(winner, loser) {
-  const wTracks = Array.isArray(winner.tracks) ? winner.tracks : [];
-  const lById = new Map((Array.isArray(loser.tracks) ? loser.tracks : [])
+  const structure = num(loser.tracksEditedAt) > num(winner.tracksEditedAt) ? loser : winner;
+  const otherDoc = structure === winner ? loser : winner;
+  const wTracks = Array.isArray(structure.tracks) ? structure.tracks : [];
+  const lById = new Map((Array.isArray(otherDoc.tracks) ? otherDoc.tracks : [])
     .filter((t) => t && t.id).map((t) => [str(t.id), t]));
   const tracks = wTracks.map((t) => {
     const other = lById.get(str(t.id));
@@ -196,6 +225,8 @@ function mergePlaylistPair(winner, loser) {
     const base = (!wDone && oDone) ? { ...t, ...other } : t;
     return {
       ...base,
+      index: t.index,
+      addedOrder: t.addedOrder,
       localId: base.localId || t.localId || other.localId || null,
       status: (t.status === 'imported' || other.status === 'imported') ? 'imported' : base.status,
       title: base.title || t.title || other.title || '',
@@ -204,10 +235,132 @@ function mergePlaylistPair(winner, loser) {
       duration: num(base.duration || t.duration || other.duration),
     };
   });
-  for (const [id, other] of lById) {
-    if (!tracks.some((t) => str(t.id) === id)) tracks.push(other);
+  if (!structure.tracksEditedAt) {
+    for (const [id, other] of lById) {
+      if (!tracks.some((t) => str(t.id) === id)) tracks.push(other);
+    }
   }
-  return { ...winner, tracks };
+  return {
+    ...winner, tracks, trackCount: tracks.length,
+    ...(structure.tracksEditedAt ? {
+      tracksEditedAt: structure.tracksEditedAt,
+      removedTrackIds: structure.removedTrackIds || [],
+    } : {}),
+  };
+}
+
+function editedTracks(doc, tracks, removedTrackIds = doc.removedTrackIds || []) {
+  const stamp = Math.max(now(), num(doc.updatedAt) + 1, num(doc.tracksEditedAt) + 1);
+  return { ...doc, tracks, trackCount: tracks.length, removedTrackIds, tracksEditedAt: stamp, updatedAt: stamp };
+}
+
+function withAddedOrder(tracks) {
+  return tracks.map((track, i) => ({
+    ...track, addedOrder: Number.isFinite(track.addedOrder) ? track.addedOrder : i,
+  }));
+}
+
+export function createLocalPlaylist(name, id) {
+  const title = str(name).trim();
+  if (!title || !id) throw new Error('请输入歌单名称');
+  const stamp = now();
+  return {
+    id: str(id), source: 'local', name: title, creator: '', cover: '', deleted: false,
+    createdAt: stamp, updatedAt: stamp, tracksEditedAt: stamp,
+    sortMode: 'manual', trackCount: 0, tracks: [], removedTrackIds: [],
+  };
+}
+
+export function songTrackId(song) {
+  return song?.source === 'netease' && /^\d{1,20}$/.test(str(song.sourceId))
+    ? str(song.sourceId) : `local:${str(song?.id)}`;
+}
+
+export function trackMatchesSong(track, song) {
+  return Boolean(song?.id && (str(track.localId) === str(song.id) || str(track.id) === songTrackId(song)));
+}
+
+export function addSongToPlaylist(doc, song) {
+  if (!song?.id) throw new Error('歌曲无效');
+  const old = withAddedOrder(Array.isArray(doc.tracks) ? doc.tracks : []);
+  if (old.some((track) => trackMatchesSong(track, song))) return doc;
+  const id = songTrackId(song);
+  const addedOrder = old.reduce((max, track) => Math.max(max, track.addedOrder), -1) + 1;
+  const track = {
+    id, localId: song.id, title: str(song.title), artist: str(song.artist),
+    album: str(song.album), duration: num(song.duration) * 1000,
+    status: 'imported', index: old.length, addedOrder, retries: 0, error: '',
+  };
+  return editedTracks(doc, [...old, track], (doc.removedTrackIds || []).filter((x) => str(x) !== id));
+}
+
+export function addTrackToPlaylist(doc, sourceTrack) {
+  const id = str(sourceTrack?.id);
+  if (!/^\d{1,20}$/.test(id)) throw new Error('该歌曲尚未同步到本设备，无法添加');
+  const old = withAddedOrder(Array.isArray(doc.tracks) ? doc.tracks : []);
+  if (old.some((track) => str(track.id) === id || (sourceTrack.localId && track.localId === sourceTrack.localId))) return doc;
+  const addedOrder = old.reduce((max, track) => Math.max(max, track.addedOrder), -1) + 1;
+  return editedTracks(doc, [...old, { ...sourceTrack, index: old.length, addedOrder }],
+    (doc.removedTrackIds || []).filter((x) => str(x) !== id));
+}
+
+export function removePlaylistTrack(doc, index) {
+  const tracks = withAddedOrder(Array.isArray(doc.tracks) ? doc.tracks : []);
+  if (!Number.isInteger(index) || index < 0 || index >= tracks.length) throw new Error('歌单曲目不存在');
+  const [removed] = tracks.splice(index, 1);
+  const tombstones = new Set(doc.removedTrackIds || []);
+  if (!tracks.some((t) => str(t.id) === str(removed.id))) tombstones.add(str(removed.id));
+  return editedTracks(doc, tracks, [...tombstones]);
+}
+
+export function reorderPlaylistTracks(doc, indices) {
+  const tracks = withAddedOrder(Array.isArray(doc.tracks) ? doc.tracks : []);
+  if (!Array.isArray(indices) || indices.length !== tracks.length ||
+      new Set(indices).size !== tracks.length ||
+      indices.some((i) => !Number.isInteger(i) || i < 0 || i >= tracks.length)) {
+    throw new Error('歌单排序无效');
+  }
+  return editedTracks(doc, indices.map((i) => tracks[i]));
+}
+
+export function deduplicatePlaylist(doc, songs = []) {
+  const tracks = withAddedOrder(Array.isArray(doc.tracks) ? doc.tracks : []);
+  const byLocal = new Map(songs.map((song) => [str(song.id), song]));
+  const bySource = new Map(songs.filter((song) => song.source === 'netease' && song.sourceId)
+    .map((song) => [str(song.sourceId), song]));
+  const seen = new Set();
+  const unique = [];
+  const removed = new Set(doc.removedTrackIds || []);
+  for (const track of tracks) {
+    const song = byLocal.get(str(track.localId)) || bySource.get(str(track.id));
+    const keys = [`track:${str(track.id)}`];
+    if (track.localId) keys.push(`local:${str(track.localId)}`);
+    if (song) {
+      keys.push(`local:${str(song.id)}`);
+      if (song.source === 'netease' && song.sourceId) keys.push(`track:${str(song.sourceId)}`);
+    }
+    if (keys.some((key) => seen.has(key))) {
+      removed.add(str(track.id));
+    } else {
+      unique.push(track);
+      keys.forEach((key) => seen.add(key));
+    }
+  }
+  for (const track of unique) removed.delete(str(track.id));
+  return unique.length === tracks.length ? doc : editedTracks(doc, unique, [...removed]);
+}
+
+export function sortedPlaylistTracks(doc, readings = new Map()) {
+  const tracks = (Array.isArray(doc?.tracks) ? doc.tracks : []).map((track, index) => ({ track, index }));
+  if (doc?.sortMode === 'added') {
+    tracks.sort((a, b) => (Number.isFinite(a.track.addedOrder) ? a.track.addedOrder : a.index)
+      - (Number.isFinite(b.track.addedOrder) ? b.track.addedOrder : b.index) || a.index - b.index);
+  } else if (doc?.sortMode === 'reading') {
+    const collator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
+    tracks.sort((a, b) => collator.compare(readings.get(a.track.title) || a.track.title || '',
+      readings.get(b.track.title) || b.track.title || '') || a.index - b.index);
+  }
+  return tracks;
 }
 
 /**
@@ -257,6 +410,10 @@ export function compactPlaylistsForStorage(playlists, maxBytes = PLAYLIST_LIMITS
       slim: true,
       tracks: (Array.isArray(docs[i].tracks) ? docs[i].tracks : []).map((t) => ({
         id: str(t.id), index: num(t.index), localId: t.localId || null, status: t.status || 'pending',
+        ...(Number.isFinite(t.addedOrder) ? { addedOrder: t.addedOrder } : {}),
+        ...(!/^\d{1,20}$/.test(str(t.id)) ? {
+          title: str(t.title), artist: str(t.artist), album: str(t.album), duration: num(t.duration),
+        } : {}),
       })),
     };
     if (JSON.stringify(docs).length <= maxBytes) break;

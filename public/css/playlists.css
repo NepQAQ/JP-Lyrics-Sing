@@ -22,9 +22,14 @@
 .pl-chip-add { border-style: dashed; color: var(--muted); }
 .pl-chip-add:hover { color: var(--accent); }
 
-/* 歌单视图沿用 .lib-item 的骨架，去掉拖拽手柄后仍然对齐 */
-.lib-item.pl-item { padding-left: 14px; }
-.lib-list.filtering .pl-item { cursor: pointer; }
+.pl-tools { display: flex; align-items: center; gap: 8px; padding: 0 12px 8px; flex: none; }
+.pl-tools[hidden] { display: none; }
+.pl-tools label { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+.pl-tools select { width: auto; padding: 3px 6px; font-size: 12px; }
+.pl-item-action, .lib-add-playlist { flex: none; color: var(--muted); }
+.pl-item-action:disabled { opacity: .3; }
+.pl-picker-list { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
+.pl-picker-option { display: flex; align-items: center; gap: 8px; }
 
 .pl-progress {
   flex: none; margin: 0 12px 8px; padding: 8px 10px;

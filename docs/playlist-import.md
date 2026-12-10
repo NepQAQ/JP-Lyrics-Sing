@@ -30,7 +30,7 @@
 | `worker/src/index.js` | 新增 3 个端点与处理函数；新增 `neteaseHeaders()` / `compactTrack()` / `compactPlaylist()` / `httpsUrl()`；根路由 `/api` 列出新端点 |
 | `public/js/api.js` | `DEFAULT_SETTINGS` 加 `playlists` / `activePlaylistId`；`api.online` 加 `playlistSearch` / `playlist` / `playlistTracks` / `neteaseSongPayload` |
 | `public/js/cloud.js` | `mergeConfig()` 增加 `playlists` 按 id 合并分支、跳过 `activePlaylistId`；新增 `beginBulkImport()` / `endBulkImport()` 挂起自动推送 |
-| `public/js/library.js` | 歌单视图：按原始顺序渲染、未导入占位可单首补导、歌单视图禁用拖拽；抽出 `songBadges()` 复用 |
+| `public/js/library.js` | 歌单视图：支持拖拽及上下按钮排序、读音和添加顺序、添加与移除歌曲；未导入占位可单首补导 |
 | `public/js/search.js` | `loadNetease()` 改为调用 `api.online.neteaseSongPayload()`，歌词映射不再有两套实现 |
 | `public/js/main.js` | 引入并调用 `initPlaylists()`；`runCommand` 增加 `playlist` 分支 |
 | `public/index.html` | 引入 `playlists.css`；新增 `#playlist-bar`、`#playlist-progress`、`#dlg-playlist`；侧栏底加「导入 / 管理歌单」按钮 |
@@ -45,10 +45,12 @@ Dataverse 表结构（歌单定义存在 `configJson` 里）、IndexedDB schema�
 
 1. 点击左侧「▤ 导入 / 管理歌单」或歌单条末尾的「＋ 歌单」。
 2. 「粘贴链接」页填入网易云歌单分享链接 / 带 `id=` 的地址 / 纯数字 ID；或「搜索歌单」页按关键词查找。
-3. 左侧出现该歌单的 chip，点选后曲库列表按**歌单原始顺序**显示曲目：已导入的直接打开、未导入的显示占位且点击可单首补导。
-4. 点进度条上的「开始导入」或在「管理 / 批量导入」页点「开始导入」，逐首拉取歌词写入曲库。
+3. 也可在「管理 / 批量导入」新建并重命名歌单。曲库歌曲旁的「＋」可同时加入多个歌单；歌单中尚未导入的网易云曲目也可加入其他歌单，仍可在目标歌单导入。
+4. 左侧选中歌单后，可切换手动、日语读音或添加顺序。手动模式下拖动手柄或用上下按钮调整顺序；筛选时先清空筛选才能调整。读音由本机日语词典估计，未知词按原文排序，专有名词读法可能不准确。
+5. 歌单中可移除单首或一键清除重复，只影响当前歌单，不删除曲库歌曲、音频或歌词；去重按本地歌曲 ID 或网易云歌曲 ID 匹配，不按同名误删。
+6. 点进度条上的「开始导入」或在「管理 / 批量导入」页点「开始导入」，逐首拉取歌词写入曲库。
    可暂停 / 停止；进度与每首状态持久化，刷新后从「续跑未导入」继续。
-5. 「管理」页可重试失败项、重新读取歌单（曲目变化时）、移除歌单（已导入的歌曲不会被删除）。
+7. 「管理」页可重试失败项、重新读取歌单（保留手动顺序、已移除曲目和自加歌曲，追加上游新歌）、移除歌单（已导入的歌曲不会被删除）。导入运行期间先停止导入再编辑歌单。
 
 只保存曲目**元数据和歌词**，不下载音频。已存在的 `source:'netease' + sourceId` 歌曲会被复用，
 保留你之前的修改（`api.importSong()` 原有幂等语义）。
@@ -91,7 +93,8 @@ Dataverse 表结构（歌单定义存在 `configJson` 里）、IndexedDB schema�
 ```js
 playlists: [{
   id, source, name, cover, creator, trackCount, createdAt, updatedAt, deleted, slim?,
-  tracks: [{ id, index, title, artist, album, duration,
+  sortMode, tracksEditedAt, removedTrackIds,
+  tracks: [{ id, index, addedOrder, title, artist, album, duration,
              localId, status: 'pending|imported|failed|no-lyric', retries, error }],
   import: { state: 'idle|running|paused|done', startedAt, finishedAt }
 }]
@@ -100,10 +103,10 @@ activePlaylistId: ''   // 设备专属，mergeConfig 跳过，不跨设备同步
 
 - `mergeConfig()` 原先对未知键是「远端整份覆盖」，会让多端互相冲掉歌单与导入进度。
   现改为 `mergePlaylists()`：按歌单 id 做 LWW，删除**墓碑优先且保留**（否则另一设备会把已删歌单推回来），
-  `tracks` 按 id 合并并保留 `localId` / 已导入状态。
+  导入进度按曲目 id 合并并保留 `localId` / 已导入状态；曲目顺序与成员采用最近一次编辑版本，避免旧设备复活已移除的曲目。同一歌单离线并发编辑时以较新的曲目编辑为准，应先同步再在另一设备编辑。
 - `activePlaylistId` 与 `cloudSync` 一样不参与合并，各设备各选各的。
 - 体积保护：歌单数据序列化超过约 900 KB 时，按「最旧优先」把歌单降级为只存
-  `id / index / localId / status`（`slim`），UI 发现后会重新拉元数据；所有歌单累计曲目上限 5000 首。
+  `id / index / localId / status / addedOrder`（`slim`），网易云曲目会重新拉元数据，自建歌曲保留标题等元数据；所有歌单累计曲目上限 5000 首。
   其他设置也占用云端 `configJson` 容量，因此此处理不能保证整份配置不超限。
 - 导入期间 `cloud.beginBulkImport()` 挂起 3 秒防抖推送，只把 `local:dirty` 累积进队列，
   结束后 `endBulkImport()` 一次性 `flushPushes()`，避免上千次 `PUT /api/cloud/user-data`。

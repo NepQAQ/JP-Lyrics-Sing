@@ -204,6 +204,14 @@
       <button class="btn small primary" type="button" data-cmd="import">＋ 导入</button>
     </div>
     <div id="playlist-bar" class="pl-bar" role="group" aria-label="歌单列表"></div>
+    <div id="playlist-tools" class="pl-tools" hidden>
+      <label>排序 <select id="pl-sort" class="input" aria-label="歌单排序">
+        <option value="manual">手动顺序</option>
+        <option value="reading">日语读音</option>
+        <option value="added">添加顺序</option>
+      </select></label>
+      <button id="pl-deduplicate" class="btn small" type="button">清除重复</button>
+    </div>
     <div class="lib-filter-row">
       <input id="lib-filter" class="input" type="search" placeholder="筛选歌名 / 歌手" />
       <select id="lib-lang" class="input" aria-label="按语种筛选曲库">
@@ -515,7 +523,7 @@
 </dialog>
 
 <dialog id="dlg-playlist" class="dlg wide" aria-labelledby="pl-h">
-  <div class="dlg-head"><h3 id="pl-h">网易云歌单</h3><button id="pl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="dlg-head"><h3 id="pl-h">歌单</h3><button id="pl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
   <div class="pl-tabs" role="tablist">
     <button class="pl-tab active" data-pl-tab="link" type="button" role="tab">粘贴链接</button>
     <button class="pl-tab" data-pl-tab="search" type="button" role="tab">搜索歌单</button>
@@ -542,6 +550,10 @@
       <div id="pl-results" class="pl-results"></div>
     </div>
     <div class="pl-pane" data-pl-pane="manage" hidden>
+      <form id="pl-create-form" class="form-row">
+        <input id="pl-create-name" class="input" type="text" maxlength="100" placeholder="输入新歌单名称" required />
+        <button class="btn primary" type="submit">新建歌单</button>
+      </form>
       <div id="pl-manage-list" class="pl-manage"></div>
       <div class="pl-note muted small">
         「开始导入」会逐首拉取歌词并写入曲库：单并发、每首间隔 0.6 秒，失败自动退避重试 3 次。
@@ -551,6 +563,17 @@
     </div>
   </div>
   <div class="dlg-foot"><button class="btn ghost" type="button" onclick="this.closest('dialog').close()">关闭</button></div>
+</dialog>
+
+<dialog id="dlg-playlist-picker" class="dlg" aria-labelledby="pl-picker-title">
+  <form id="pl-picker-form">
+    <div class="dlg-head"><h3 id="pl-picker-title">添加到歌单</h3></div>
+    <div id="pl-picker-list" class="dlg-body pl-picker-list"></div>
+    <div class="dlg-foot">
+      <button class="btn ghost" type="button" onclick="this.closest('dialog').close()">取消</button>
+      <button class="btn primary" type="submit">添加</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="dlg-search" class="dlg wide" aria-labelledby="sr-h">

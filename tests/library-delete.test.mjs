@@ -38,6 +38,7 @@ class FakeEl {
   prepend(...nodes) {
     for (const n of nodes) if (n && n.tagName) { n.parent = this; this.children.unshift(n); }
   }
+  insertBefore(node) { this.append(node); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   querySelector(sel) {
     if (sel === '.lib-del' && !this._libDel) {
@@ -97,6 +98,7 @@ api.song = async (id) => {
 registry['#lib-filter'] = new FakeEl('input');
 registry['#lib-list'] = new FakeEl('div');
 registry['#lib-count'] = new FakeEl('span');
+registry['#playlist-tools'] = new FakeEl('div');
 
 function fire(el, type, extra = {}) {
   const ev = {

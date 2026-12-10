@@ -5,6 +5,7 @@
 import { $, bus, toast } from './util.js';
 import { api, proxyBase } from './api.js';
 import { authFetch, authToken, authUser, isLoggedIn } from './auth.js';
+import { mergePlaylists } from './playlist-core.js';
 
 const PUSH_DEBOUNCE_MS = 3000;
 const RETRY_DELAY_MS = 30000;
@@ -20,6 +21,7 @@ let applyingRemote = false; // 拉取应用期间吞掉 local:dirty，避免推�
 let lastError = null;
 let pushTimer = null;
 let retryTimer = null;
+let bulkImporting = false; // 歌单批量导入期间挂起自动推送，结束后一次性冲刷（见 cloudBulkImport）
 const pushQueue = new Map(); // key → { type, id? }
 const noAudioAsked = new Set(); // 本同步周期已弹过查重弹窗的歌曲 id（弹窗被关闭不存决策，防同周期重复询问）
 
@@ -76,14 +78,17 @@ export function mergeDictionary(localDict, remoteDict) {
 }
 
 /**
- * 配置合并：普通设置由云端覆盖；词库按 ID 合并，词条笔记按更新时间合并。
- * cloudSync 是设备级开关，不参与云端合并。
+ * 配置合并：普通设置由云端覆盖；词库按 ID 合并，词条笔记按更新时间合并；
+ * 歌单按 id 做 LWW + 墓碑（整份覆盖会让多端互相冲掉对方的歌单与导入进度）。
+ * cloudSync / activePlaylistId 是设备级状态，不参与云端合并。
  */
 export function mergeConfig(localConfig, remoteConfig) {
   const out = { ...(localConfig || {}) };
   for (const [k, v] of Object.entries(remoteConfig || {})) {
-    if (k === 'cloudSync') continue;
-    if (k === 'vocabCollections') {
+    if (k === 'cloudSync' || k === 'activePlaylistId') continue;
+    if (k === 'playlists') {
+      out[k] = mergePlaylists(out[k] || [], v || []);
+    } else if (k === 'vocabCollections') {
       out[k] = [...new Map([...(out[k] || []), ...(v || [])].map(c => [c.id, c])).values()];
     } else if (k === 'vocabNotes') {
       const notes = { ...(out[k] || {}) };
@@ -445,6 +450,21 @@ async function uploadMissingAudio() {
 
 // =============================================================== 推送
 
+/**
+ * 歌单批量导入会连续产生上千个 local:dirty。若沿用 3 秒防抖，
+ * user-data 会被反复重写，歌曲 PUT 也会被打散成很多小批次。
+ * 导入期间只把事件累积进 pushQueue，结束后一次性冲刷。
+ */
+export function beginBulkImport() {
+  bulkImporting = true;
+  if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
+}
+
+export function endBulkImport() {
+  bulkImporting = false;
+  flushPushes().catch(() => {});
+}
+
 function schedulePush(event) {
   if (!isLoggedIn()) return;
   const type = event?.type;
@@ -452,6 +472,7 @@ function schedulePush(event) {
   const key = type === 'song' ? `song:${event.id}` : type === 'song-delete' ? `del:${event.id}` : type;
   if (type === 'song' && pushQueue.has(`del:${event.id}`)) return; // 已删除，跳过过期编辑
   pushQueue.set(key, { type, id: event.id });
+  if (bulkImporting) return; // 批量导入结束后统一冲刷
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;

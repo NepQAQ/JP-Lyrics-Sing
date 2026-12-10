@@ -8,6 +8,11 @@
  *   GET /api/marumaru/search/<关键词>
  *   GET /api/marumaru/lyric?url=japanese-song/play-xxxx
  *
+ * 网易云公开歌单（未登录可读，只返回元数据，不下载音频）：
+ *   GET /api/playlist/search?q=日语&limit=10   （也支持 /api/playlist/search/<关键词>）
+ *   GET /api/playlist?id=2137987910
+ *   GET /api/playlist/tracks?ids=713131,620282 （补足歌单详情被截断的曲目元数据，最多 100 个/批）
+ *
  * 云同步（自建账号，详见 docs/cloud-setup.md）：
  *   POST /api/auth/register | /api/auth/login
  *   GET  /api/auth/me | /api/cloud/status
@@ -26,6 +31,9 @@ import { isCloudPath, handleCloudApi } from './cloud.js';
 const UPSTREAM_TIMEOUT_MS = 12000;
 const SEARCH_CACHE_TTL = 60 * 60; // 1 小时
 const LYRIC_CACHE_TTL = 7 * 24 * 60 * 60; // 7 天
+const PLAYLIST_CACHE_TTL = 10 * 60; // 10 分钟：歌单内容会随用户编辑变化
+const PLAYLIST_TRACK_BATCH = 100; // /api/v3/song/detail 单次请求上限（保守值）
+const PLAYLIST_MAX_IDS = 3000; // 单个歌单最多保留的曲目 id，防止响应撑爆 configJson
 const MARUMARU_BASE = 'https://www.marumaru-x.com';
 
 const UPSTREAM_HEADERS = {
@@ -95,6 +103,9 @@ export default {
               lyricByTitle: '/api/lyric?title=Bloody%20Stream&artist=Coda',
               marumaruSearch: '/api/marumaru/search/<关键词>',
               marumaruLyric: '/api/marumaru/lyric?url=japanese-song/play-xxxx',
+              playlistSearch: '/api/playlist/search?q=日语&limit=10',
+              playlist: '/api/playlist?id=2137987910',
+              playlistTracks: '/api/playlist/tracks?ids=713131,620282',
             },
           },
           { request, env, cacheControl: 'no-store' }
@@ -126,6 +137,19 @@ export default {
 
       if (path === '/api/marumaru/lyric') {
         return await handleMarumaruLyric(request, url, env, ctx);
+      }
+
+      // 歌单路由必须在 /api/playlist 精确匹配之前注册（search/ 与 /tracks 是子路径）
+      if (path === '/api/playlist/search' || path.startsWith('/api/playlist/search/')) {
+        return await handlePlaylistSearch(request, url, env, ctx);
+      }
+
+      if (path === '/api/playlist/tracks') {
+        return await handlePlaylistTracks(request, url, env, ctx);
+      }
+
+      if (path === '/api/playlist') {
+        return await handlePlaylist(request, url, env, ctx);
       }
 
       throw new ApiError(404, 'NOT_FOUND', '接口不存在');
@@ -253,6 +277,212 @@ async function handleLyric(request, url, env, ctx) {
       headers: { 'X-Cache': cached.state },
     }
   );
+}
+
+/* ---------------- 网易云公开歌单（元数据 + 全量 ID，不含音频） ---------------- */
+
+/**
+ * 上游单首曲目含 privileges / 专辑大图 / 歌手详情等大量字段，1212 首约 2.8MB。
+ * 裁成 5 个字段后整份歌单响应约 150KB，不会撞 Workers 的内存与响应限制。
+ * duration 沿用毫秒单位，与 /api/search 保持一致。
+ */
+function compactTrack(track) {
+  const id = Number(track?.id);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const artists = Array.isArray(track?.artists)
+    ? track.artists
+    : Array.isArray(track?.ar) ? track.ar : [];
+  const artist = artists.map((a) => cleanText(a?.name || '')).filter(Boolean).join(' / ')
+    || cleanText(track?.artist || '');
+  return {
+    id: String(id),
+    title: cleanText(track?.name || track?.title || ''),
+    artist,
+    album: cleanText(track?.album?.name || track?.al?.name || ''),
+    duration: Number(track?.duration || track?.dt || 0) || 0,
+  };
+}
+
+function compactPlaylist(raw, id) {
+  const rawIds = Array.isArray(raw?.trackIds) ? raw.trackIds : [];
+  const trackIds = rawIds
+    .map((t) => String(t?.id ?? t ?? ''))
+    .filter((v) => /^\d{1,20}$/.test(v));
+  const detailed = (Array.isArray(raw?.tracks) ? raw.tracks : [])
+    .map(compactTrack)
+    .filter(Boolean);
+  // v6 会给全量 trackIds（实测 1212 首），v3 只有前 1000 首的 id
+  const ids = (trackIds.length ? trackIds : detailed.map((t) => t.id)).slice(0, PLAYLIST_MAX_IDS);
+  const known = new Set(detailed.map((t) => t.id));
+  const declared = Number(raw?.trackCount) || ids.length;
+  return {
+    source: 'netease',
+    id: String(id),
+    name: cleanText(raw?.name || ''),
+    cover: httpsUrl(raw?.coverImgUrl || raw?.picUrl || ''),
+    creator: cleanText(raw?.creator?.nickname || ''),
+    trackCount: declared,
+    trackIds: ids,
+    tracks: detailed,
+    // 第 1001 首之后只有 id，前端按批调用 /api/playlist/tracks 补齐元数据
+    missingIds: ids.filter((x) => !known.has(x)),
+    truncated: Boolean(ids.length > detailed.length || declared > ids.length),
+  };
+}
+
+async function loadPlaylist(id, env) {
+  const strategies = [
+    { name: 'v6', url: `https://music.163.com/api/v6/playlist/detail?id=${id}&n=1000`, pick: (d) => d?.playlist },
+    { name: 'v3', url: `https://music.163.com/api/playlist/detail?id=${id}`, pick: (d) => d?.result },
+  ];
+  for (const strategy of strategies) {
+    try {
+      const response = await fetchUpstream(strategy.url, 1, { headers: UPSTREAM_HEADERS });
+      if (!response.ok) continue;
+      const data = await readJson(response, '网易云歌单返回了非 JSON 内容');
+      if (data?.code === 404) {
+        throw new ApiError(404, 'PLAYLIST_NOT_FOUND', '歌单不存在或为私密歌单');
+      }
+      const raw = strategy.pick(data);
+      const tracks = Array.isArray(raw?.tracks) ? raw.tracks : [];
+      if (!tracks.length) continue;
+      return { ...compactPlaylist(raw, id), via: strategy.name };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'PLAYLIST_NOT_FOUND') throw error;
+      // 单通道失败直接试下一个（v3 详情是 v6 的兜底）
+    }
+  }
+  throw new ApiError(502, 'UPSTREAM_PLAYLIST_FAILED', '网易云歌单读取失败（可能已删除、被风控或为私密歌单）');
+}
+
+function playlistSearchQuery(url) {
+  const match = String(url.pathname || '').match(/^\/api\/playlist\/search\/(.+)$/);
+  if (match) {
+    try { return cleanQuery(decodeURIComponent(match[1])); } catch { return ''; }
+  }
+  return cleanQuery(url.searchParams.get('q'));
+}
+
+async function handlePlaylistSearch(request, url, env, ctx) {
+  const q = playlistSearchQuery(url);
+  if (!q) throw new ApiError(400, 'MISSING_QUERY', '缺少搜索关键词 q');
+  const limit = clampInt(url.searchParams.get('limit'), 1, 20, 10);
+
+  const cached = await cachedJson(
+    ctx,
+    request,
+    'playlist-search',
+    { q, limit },
+    PLAYLIST_CACHE_TTL,
+    async () => {
+      const api = new URL('https://music.163.com/api/search/get');
+      api.searchParams.set('s', q);
+      api.searchParams.set('type', '1000'); // 1000 = 歌单
+      api.searchParams.set('limit', String(limit));
+      api.searchParams.set('offset', '0');
+      api.searchParams.set('total', 'true');
+      const response = await fetchUpstream(api.toString(), 2, { headers: UPSTREAM_HEADERS });
+      if (!response.ok) {
+        throw new ApiError(502, 'UPSTREAM_BAD_STATUS', `网易云暂时不可用（HTTP ${response.status}）`);
+      }
+      const data = await readJson(response, '网易云歌单搜索返回了非 JSON 内容');
+      const lists = Array.isArray(data?.result?.playlists) ? data.result.playlists : [];
+      const results = lists.map((p) => ({
+        id: String(p?.id ?? ''),
+        name: cleanText(p?.name || ''),
+        cover: httpsUrl(p?.coverImgUrl || ''),
+        creator: cleanText(p?.creator?.nickname || p?.nickname || ''),
+        trackCount: Number(p?.trackCount) || 0,
+        description: cleanText(p?.description || '').slice(0, 120),
+      })).filter((p) => /^\d{1,20}$/.test(p.id));
+      return {
+        source: 'netease',
+        query: q,
+        count: results.length,
+        total: Number(data?.result?.playlistCount) || results.length,
+        results,
+      };
+    },
+    (data) => data.count > 0,
+    (data) => sameQuery(data?.query, q)
+  );
+
+  return jsonResponse(cached.data, {
+    request,
+    env,
+    cacheControl: 'no-store',
+    headers: { 'X-Cache': cached.state },
+  });
+}
+
+async function handlePlaylist(request, url, env, ctx) {
+  const id = cleanQuery(url.searchParams.get('id'));
+  if (!/^\d{1,20}$/.test(id)) throw new ApiError(400, 'INVALID_ID', 'id 必须是数字');
+
+  const cached = await cachedJson(
+    ctx,
+    request,
+    'playlist',
+    { id },
+    PLAYLIST_CACHE_TTL,
+    () => loadPlaylist(id, env),
+    (data) => Array.isArray(data.tracks) && data.tracks.length > 0,
+    (data) => String(data?.id) === id
+  );
+
+  return jsonResponse(cached.data, {
+    request,
+    env,
+    cacheControl: 'public, max-age=300',
+    headers: { 'X-Cache': cached.state },
+  });
+}
+
+async function handlePlaylistTracks(request, url, env, ctx) {
+  // 不能用 cleanQuery()：它会把参数截到 120 字符，100 个 id（约 900 字符）会被砍掉大半。
+  // 这里只清控制字符并限制总长，具体 id 个数由 PLAYLIST_TRACK_BATCH 控制。
+  const raw = String(url.searchParams.get('ids') || '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .trim()
+    .slice(0, 2400);
+  const ids = [...new Set(raw.split(/[,\s]+/).filter((v) => /^\d{1,20}$/.test(v)))]
+    .slice(0, PLAYLIST_TRACK_BATCH);
+  if (!ids.length) {
+    throw new ApiError(400, 'MISSING_IDS', 'ids 必须是逗号分隔的数字歌曲 ID（最多 100 个）');
+  }
+
+  const cached = await cachedJson(
+    ctx,
+    request,
+    'playlist-tracks',
+    { ids: ids.join(',') },
+    PLAYLIST_CACHE_TTL,
+    async () => {
+      const body = 'c=' + encodeURIComponent(JSON.stringify(ids.map((id) => ({ id: Number(id) }))));
+      const response = await fetchUpstream('https://music.163.com/api/v3/song/detail', 2, {
+        method: 'POST',
+        headers: { ...UPSTREAM_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+      });
+      if (!response.ok) {
+        throw new ApiError(502, 'UPSTREAM_BAD_STATUS', `网易云暂时不可用（HTTP ${response.status}）`);
+      }
+      const data = await readJson(response, '网易云曲目详情返回了非 JSON 内容');
+      const songs = Array.isArray(data?.songs) ? data.songs : [];
+      const byId = new Map(songs.map(compactTrack).filter(Boolean).map((t) => [t.id, t]));
+      // 上游返回顺序不保证与请求一致，按调用方给的 ids 重排，歌单顺序才不会乱
+      const tracks = ids.map((id) => byId.get(id)).filter(Boolean);
+      return { source: 'netease', count: tracks.length, tracks };
+    },
+    (data) => data.count > 0
+  );
+
+  return jsonResponse(cached.data, {
+    request,
+    env,
+    cacheControl: 'public, max-age=300',
+    headers: { 'X-Cache': cached.state },
+  });
 }
 
 /* ---------------- marumaru-x.com（注音歌词 + 中文翻译） ---------------- */
@@ -972,6 +1202,11 @@ function cleanText(value) {
     .replace(/[\u200b\ufeff]/g, '')
     .replace(/\u2005/g, ' ')
     .trim();
+}
+
+// 网易云封面有时返回 http://，在 HTTPS 页面上会被浏览器按混合内容拦截
+function httpsUrl(value) {
+  return String(value || '').trim().replace(/^http:\/\//i, 'https://');
 }
 
 function normalizeMatchText(value) {

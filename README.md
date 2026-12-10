@@ -11,6 +11,7 @@
 | 曲库 | 左侧曲库列表（筛选 / 徽章：有音频、同步/估算时间轴、手动修改行数）；歌曲信息编辑；更换/删除音频；删除歌曲 |
 | 本地导入 | 一次选择 / 拖入多个文件，按扩展名 → MIME → 文件头 / 文本内容自动识别「歌曲」与「歌词」（识别错可手动改）；多首歌一起导入时按文件名自动配对；NCM 在浏览器 Web Worker 中还原并读取歌名/歌手；歌名优先级：NCM 元数据 > LRC `[ti]/[ar]` > 文件名 `歌手 - 歌名`；无歌词时导入后自动打开联网搜索 |
 | 联网歌词 | 网易云（经自建 Worker 代理，含翻译 / 逐字 yrc）、LRCLIB（同步 / 纯文本）、曲库内搜索；结果可「新建到曲库」或「绑定到当前歌曲（保留已上传音频）」；同来源同 ID 去重 |
+| 网易云歌单 | 左侧歌单条：粘贴分享链接 / ID 或按关键词搜公开歌单，选中后按歌单原始顺序浏览；一键批量导入整份歌单的歌词到曲库（可暂停 / 续跑 / 重试失败项），进度随云同步；只导元数据与歌词，不下载音频。详见 [`docs/playlist-import.md`](docs/playlist-import.md) |
 | 自动补充 | 逐字时间轴（网易云 yrc 优先，PetitLyrics 兜底，本地导入的歌也会自动获取一次）；Marumaru 注音（演唱读法）+ 中文；MyMemory 机器翻译补全中文；AI 校对读音 / 罗马音（可选，自配 AI 接口） |
 | 播放 | 本地音频 / 计时器（配合外部播放器）两种音源；全局倍速 0.5–1.5×（变速保持音高，可关）；歌词偏移 ±0.1s 微调与一键「对齐」（A）；单句播放 / 单句循环（起止按逐字时间或音拍估算，不会切进下一句）；上/下一句；逐字 KTV 进度（无逐字数据时按音拍加权）；跟唱模式自动居中 |
 | 打轴 | 纯文本歌词边听边按 `T` 给每句打时间，完成后时间轴变为「同步」 |
@@ -95,6 +96,7 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 |------|------|------|------|----------|
 | [LRCLIB](https://lrclib.net/) | `GET https://lrclib.net/api/search` | 歌词搜索，返回多个候选结果（含行级时间轴、纯文本歌词、元数据） | 允许 | 是（主搜索入口） |
 | 网易云歌词代理（自建 Worker） | `GET {PROXY}/api/search`、`GET {PROXY}/api/lyric` | 网易云歌词：`yrc` 逐字时间轴、`tlyric` 人工中文翻译、`yromalrc` 罗马音 | 由 Worker 提供 | 否（不可用时自动回退 LRCLIB） |
+| 网易云歌单代理（自建 Worker） | `GET {PROXY}/api/playlist/search`、`GET {PROXY}/api/playlist`、`GET {PROXY}/api/playlist/tracks` | 公开歌单搜索、歌单详情（全量曲目 ID + 前 1000 首元数据）、分批补齐剩余曲目元数据 | 由 Worker 提供 | 否（仅歌单功能需要） |
 | [PetitLyrics](https://petitlyrics.com/) | `POST https://p0.petitlyrics.com/api/GetPetitLyricsData.php` | 获取 Type 3 逐字时间轴（每个字都有 starttime/endtime），用于 KTV 式渐变高亮 | 允许 (`*`) | 否（无数据时回退线性估算） |
 | [marumaru-x.com](https://www.marumaru-x.com/) | `GET {PROXY}/api/marumaru/search/<关键词>`、`GET {PROXY}/api/marumaru/lyric?url=...` | 搜索带 ruby 注音的日文歌词页，获取注音、罗马音和中文翻译（Worker 代理解析） | 由 Worker 提供 | 否（补充来源，国内直连） |
 
@@ -156,6 +158,19 @@ npx wrangler deploy
 ```
 
 部署后把 `wrangler.jsonc` 里的 `ALLOWED_ORIGINS` 改成你自己的站点域名（已默认允许 localhost 任意端口）。
+
+### 网易云歌单（公开歌单）
+
+同一个 Worker 额外提供 3 个歌单端点。左侧「▤ 导入 / 管理歌单」可粘贴歌单分享链接 / 纯数字 ID，
+或按关键词搜索公开歌单；选中歌单后左侧列表按歌单原始顺序显示曲目，已导入的直接打开、
+未导入的点击可单首补导，也可「开始导入」批量拉取整份歌单的歌词。
+
+- 只支持**公开歌单**，无需任何网易云登录凭据；只导元数据与歌词，**不下载音频**。
+- 歌单详情最多返回 1000 首元数据，其余靠全量 `trackIds` 分批补齐，因此千首歌单也能完整导入。
+- 批量导入单并发限速、失败退避重试、进度可暂停 / 续跑；歌单定义与导入进度随设置云同步。
+- 接口契约、数据模型、验证结果与部署步骤见 [`docs/playlist-import.md`](docs/playlist-import.md)。
+
+> 新增端点在 Worker 里，**改完后必须重新 `npx wrangler deploy`**；`entry.js` 与 `ALLOWED_ORIGINS` 无需改动。
 
 ## 云同步（可选）
 
@@ -233,29 +248,31 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 .
 ├── public/               # 静态前端（零构建，可直接托管）
 │   ├── index.html        # 单页：顶栏、曲库侧栏、歌词区、单词本 / 练习区、播放条、所有 <dialog>
-│   ├── css/app.css       # 全部样式（:root 颜色 token，深色模式只改 token）
+│   ├── css/              # app.css（全部主题 token）、app-polish.css、card-swipe.css、
+│   │                     #   playlists.css（歌单条 / 导入对话框 / 进度条）
 │   ├── js/               # ES Modules（api / state / main / library / song / player /
 │   │                     #   render / editor / search / timing / analyzer / kana /
 │   │                     #   vocab-core + vocab（单词本）/ quiz-core + practice（卡片练习）/
 │   │                     #   line-jump / ai-client（AI 传输）/ ai（AI 校对界面）/
 │   │                     #   ai-review（AI 校对校验）/ ai-word-core（AI 释义与讲解）/
+│   │                     #   playlist-core（歌单纯数据层）/ playlists（歌单 UI 与批量导入）/
 │   │                     #   export / tts / util 等）
 │   ├── ncm-worker.js     # NCM 还原 + 元数据解密（Web Worker）
 │   ├── lib/              # kuromoji.js、kuroshiro、aes-js、NCM-LICENSES.txt
 │   └── dict/             # kuromoji IPADIC 词典（长缓存）
 ├── worker/               # Cloudflare Worker 代理（网易云 / Marumaru）+ 云同步后端
-│   └── src/              #   index.js（代理路由）、cloud.js（云同步路由）、auth.js（JWT/PBKDF2）、
+│   └── src/              #   index.js（代理路由，含歌单端点）、cloud.js（云同步路由）、auth.js（JWT/PBKDF2）、
 │                         #   dataverse.js、graph.js、http.js
 ├── scripts/              # 云同步管理脚本（建表 / SharePoint 授权 / 重置密码）
-├── docs/                 # cloud-setup.md：云同步部署指南
-├── tests/                # node --test 离线回归（ncm-worker、云同步）
+├── docs/                 # cloud-setup.md（云同步部署）、playlist-import.md（歌单改动说明）
+├── tests/                # node --test 离线回归（380 项：ncm-worker、云同步、歌单等）
 ├── entry.js              # Worker 入口（wrangler 引用）
 └── wrangler.jsonc        # Worker 部署配置（静态资产指向 public/）
 ```
 
 ## 部署
 
-前端是纯静态项目，可部署到 GitHub Pages、Vercel、Netlify、Cloudflare Pages 等平台（输出目录 `public/`，构建命令留空）。Worker 部署见上文「网易云歌词源」一节。
+前端是纯静态项目，可部署到 GitHub Pages、Vercel、Netlify、Cloudflare Pages 等平台（输出目录 `public/`，构建命令留空）。Worker 部署见上文「网易云歌词源」一节；**歌单功能依赖新增的 3 个 Worker 端点，升级后需重新部署 Worker**。
 
 ## 已知限制
 
@@ -269,6 +286,8 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 - 英语音标取自 CMUdict 的孤立词读音，不自动处理连读 / 弱读（如 to→/tə/），可用「备注」手动标注；未收录词回退为原词。
 - 韩语罗马字为基础表记法转写（含标准字母变化），演唱中的实际音变 / 口语缩约细节可用「备注」手动标注。
 - Web Speech 回退朗读依赖系统/浏览器是否安装 Japanese / ja-JP 语音。
+- 歌单只支持网易云**公开歌单**；「我喜欢的音乐」等私密歌单需要登录凭据，本项目不收集。歌单详情一次最多返回 1000 首元数据，其余按全量 ID 分批补齐；单歌单上限 3000 首、所有歌单累计 5000 首。
+- 歌单只导入元数据与歌词，不含音频；千首歌单批量导入约需 10–20 分钟，期间网易云可能触发风控导致部分曲目失败，可用「重试失败项」续跑。
 
 ## 致谢与许可
 

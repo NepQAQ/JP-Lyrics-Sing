@@ -9,6 +9,7 @@ import { buildVocab } from './vocab-core.js';
 import { makeAnalysisCache, canFillMeaning } from './ai-word-core.js';
 import { detectLyricLang } from './langdetect.js';
 import { searchIndex, buildResultUrl } from './mmaru-index.js';
+import { isCreditLine } from './credits.js';
 
 // =============================================================== 常量
 const SETTINGS_KEY = 'jls-settings';
@@ -56,6 +57,8 @@ const DEFAULT_SETTINGS = {
   songOrder: [],            // 曲库手动排序（歌曲 id 列表；随设置云同步）
   vocabNotes: {},           // 单词本笔记（按词面：{meaning, source, note, starred}；随设置云同步）
   vocabCollections: [],
+  playlists: [],            // 网易云歌单定义与逐首导入进度（随设置云同步，见 playlist-core.js）
+  activePlaylistId: '',     // 当前选中的歌单（设备专属，mergeConfig 会跳过，不跨设备同步）
 };
 
 const SONG_FIELDS = new Set(['title', 'artist', 'album', 'offset', 'timeline', 'duration', 'syncInfo', 'lang', 'langManual', 'romaSynced']);
@@ -1176,6 +1179,76 @@ async function neteaseLyric(id) {
   return data;
 }
 
+/**
+ * 网易云单曲 → importSong 的标准 payload。
+ * 搜索弹窗与歌单批量导入共用这一份映射（时间轴 / 翻译 / 逐字 / 罗马音 / 制作信息过滤），
+ * 避免两套逻辑漂移。这里只做数据转换，绝不 openSong / autoEnrich / confirm，
+ * 因此批量导入 1000 首不会弹窗、不会打开歌曲、不会触发额外的注音与翻译请求。
+ */
+async function neteaseSongPayload(item) {
+  const data = await neteaseLyric(item.id);
+  const lines = (data.lines || []).map((l) => ({
+    time: Number(l.time),
+    end: Number(l.duration) > 0 ? Number(l.time) + Number(l.duration) : null,
+    text: l.text || '',
+    zh: l.zh || '',
+    wordTiming: Array.isArray(l.wordTiming) && l.wordTiming.length ? l.wordTiming : null,
+    // 网易云自带的逐假名罗马音：分析时用来校正读音、给数字补读法
+    roma: typeof l.romaji === 'string' && l.romaji.trim() ? l.romaji.trim() : null,
+  })).filter((l) => Number.isFinite(l.time) && l.text);
+  const kept = lines.filter((l) => !isCreditLine(l.text));
+  if (!kept.length) throw new Error('该歌曲没有可用歌词');
+  return {
+    source: 'netease',
+    sourceId: String(data.id || item.id),
+    title: data.title || item.title || `歌曲 ${item.id}`,
+    artist: data.artist || item.artist || '',
+    album: data.album || item.album || '',
+    duration: (Number(item.duration) || 0) / 1000, // 上游与歌单元数据都是毫秒
+    lines: kept,
+    timeline: 'synced',
+    filteredCount: lines.length - kept.length,
+  };
+}
+
+/** 搜公开歌单（路径式优先，兼容尚未升级的代理）。 */
+async function playlistSearch(q, limit = 10) {
+  if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
+  const norm = (s) => String(s ?? '').trim().toLowerCase();
+  const tail = `limit=${limit}&_t=${stamp()}`;
+  let lastError = null;
+  for (const path of [
+    `/api/playlist/search/${encodeURIComponent(q)}?${tail}`,
+    `/api/playlist/search?q=${encodeURIComponent(q)}&${tail}`,
+  ]) {
+    try {
+      const data = await proxyJson(path, { timeout: 12000 });
+      if (data?.query != null && norm(data.query) !== norm(q)) continue; // 防串缓存
+      return data;
+    } catch (e) { lastError = e; }
+  }
+  throw lastError || new Error('歌单搜索失败');
+}
+
+/** 读取歌单详情（含全量 trackIds 与前 1000 首元数据）。 */
+async function playlist(id) {
+  if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
+  const data = await proxyJson(`/api/playlist?id=${encodeURIComponent(id)}`, { timeout: 20000, retries: 1 });
+  if (!Array.isArray(data.tracks) || !data.tracks.length) {
+    throw new Error('歌单为空或不可读（只支持公开歌单）');
+  }
+  return data;
+}
+
+/** 分批补齐第 1001 首之后的曲目元数据（Worker 单批上限 100）。 */
+async function playlistTracks(ids) {
+  const list = (Array.isArray(ids) ? ids : []).map(String).slice(0, 100);
+  if (!list.length) return { tracks: [] };
+  return proxyJson(`/api/playlist/tracks?ids=${encodeURIComponent(list.join(','))}`, {
+    timeout: 20000, retries: 1, retryDelay: 800,
+  });
+}
+
 // LRCLIB 单次请求：限时 9s（限流时服务器会拖慢响应），503/429 退避重试一次
 async function lrclibQuery(params) {
   const clean = {};
@@ -1537,6 +1610,10 @@ export const api = {
   online: {
     neteaseSearch,
     neteaseLyric,
+    neteaseSongPayload,
+    playlistSearch,
+    playlist,
+    playlistTracks,
     lrclibSearch,
     marumaruSearch,
     marumaruLyric,

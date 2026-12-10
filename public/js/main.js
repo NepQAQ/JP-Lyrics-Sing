@@ -13,6 +13,7 @@ import { initEditor, setEditing, openLineEditor, openFulltext, openHistory, open
 import { initSong, openSong, updateSongHeader, translateMissing, analyzeSong, fetchWordTiming, clearWordTiming } from './song.js';
 import { initLibrary, refreshLibrary, openImport, openSongInfo, toggleSidebar } from './library.js';
 import { initSearch, openSearch, openMarumaru } from './search.js';
+import { initPlaylists, openPlaylistDialog } from './playlists.js';
 import { initAiReview, openAiReview } from './ai.js';
 import { initImageMarks, openImageMarks } from './image-marks-ui.js';
 import { initKtvSync, openKtvSync } from './ktv-sync.js';
@@ -302,6 +303,7 @@ function runCommand(cmd) {
   switch (cmd) {
     case 'import': return openImport([], { pick: true });
     case 'search': return openSearch({});
+    case 'playlist': return openPlaylistDialog('link');
     case 'search-bind': return openSearch({ bind: true });
     case 'fulltext': return openFulltext();
     case 'history': return openHistory();
@@ -464,6 +466,7 @@ async function boot() {
   initEditor();
   initSong();
   initLibrary();
+  initPlaylists(); // 歌单条须在曲库初始化之后、云同步事件注册之前
   initSearch();
   initAiReview();
   initImageMarks();

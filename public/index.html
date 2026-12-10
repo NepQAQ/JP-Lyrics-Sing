@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="css/app.css?v=2" />
     <link rel="stylesheet" href="css/app-polish.css?v=2" />
   <link rel="stylesheet" href="css/card-swipe.css?v=1.22" />
+  <link rel="stylesheet" href="css/playlists.css?v=1" />
   <script>try{if(localStorage.getItem('jls-player-collapsed')==='1')document.documentElement.classList.add('player-collapsed')}catch(e){}</script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23111'/><text x='16' y='22' font-size='16' text-anchor='middle' fill='white' font-family='sans-serif'>歌</text></svg>" />
 </head>
@@ -202,6 +203,7 @@
       <div class="sidebar-title">曲库 <span id="lib-count" class="muted small">0</span></div>
       <button class="btn small primary" type="button" data-cmd="import">＋ 导入</button>
     </div>
+    <div id="playlist-bar" class="pl-bar" role="group" aria-label="歌单列表"></div>
     <div class="lib-filter-row">
       <input id="lib-filter" class="input" type="search" placeholder="筛选歌名 / 歌手" />
       <select id="lib-lang" class="input" aria-label="按语种筛选曲库">
@@ -212,11 +214,23 @@
       </select>
     </div>
     <div id="lib-list" class="lib-list"></div>
+    <div id="playlist-progress" class="pl-progress" hidden>
+      <div class="pl-progress-head">
+        <span id="pl-progress-text" class="small">待导入</span>
+        <span class="pl-progress-actions">
+          <button id="pl-start" class="btn small primary" type="button" hidden>开始导入</button>
+          <button id="pl-pause" class="btn small" type="button" hidden>暂停</button>
+          <button id="pl-cancel" class="btn small ghost" type="button" hidden>停止</button>
+        </span>
+      </div>
+      <div class="pl-progress-track"><div id="pl-progress-fill" class="pl-progress-fill"></div></div>
+    </div>
     <div class="sidebar-foot">
       <div class="cache-summary">
         <span id="lib-cache-summary" class="muted small"></span>
         <button id="lib-download-all" class="btn small" type="button" hidden>全部下载</button>
       </div>
+      <button class="btn small ghost block" type="button" data-cmd="playlist">▤ 导入 / 管理歌单</button>
       <button class="btn small ghost block" type="button" data-cmd="search">🔍 联网搜索歌词</button>
     </div>
   </aside>
@@ -498,6 +512,45 @@
     <button id="imp-cancel" class="btn ghost" type="button">取消</button>
     <button id="imp-submit" class="btn primary" type="button">导入</button>
   </div>
+</dialog>
+
+<dialog id="dlg-playlist" class="dlg wide" aria-labelledby="pl-h">
+  <div class="dlg-head"><h3 id="pl-h">网易云歌单</h3><button id="pl-close" class="icon-btn" type="button" aria-label="关闭">×</button></div>
+  <div class="pl-tabs" role="tablist">
+    <button class="pl-tab active" data-pl-tab="link" type="button" role="tab">粘贴链接</button>
+    <button class="pl-tab" data-pl-tab="search" type="button" role="tab">搜索歌单</button>
+    <button class="pl-tab" data-pl-tab="manage" type="button" role="tab">管理 / 批量导入</button>
+  </div>
+  <div class="dlg-body">
+    <div class="pl-pane" data-pl-pane="link">
+      <form id="pl-link-form" class="form-row">
+        <input id="pl-link-input" class="input" type="text" autocomplete="off" placeholder="粘贴网易云歌单分享链接或纯数字 ID" />
+        <button id="pl-link-submit" class="btn primary" type="submit">读取歌单</button>
+      </form>
+      <div id="pl-link-status" class="pl-status small muted"></div>
+      <div class="pl-note muted small">
+        支持 <code>music.163.com/#/playlist?id=…</code>、<code>/playlist?id=…</code>、歌单分享文本与纯数字 ID。
+        <b>只支持公开歌单</b>：「我喜欢的音乐」等私密歌单需要网易云登录凭据，本项目不收集、不存储。
+        导入只保存曲目元数据和歌词，<b>不下载音频</b>。
+      </div>
+    </div>
+    <div class="pl-pane" data-pl-pane="search" hidden>
+      <form id="pl-search-form" class="form-row">
+        <input id="pl-q" class="input" type="search" autocomplete="off" placeholder="歌单关键词，如 日语 / JPOP / 动漫" />
+        <button class="btn primary" type="submit">搜索</button>
+      </form>
+      <div id="pl-results" class="pl-results"></div>
+    </div>
+    <div class="pl-pane" data-pl-pane="manage" hidden>
+      <div id="pl-manage-list" class="pl-manage"></div>
+      <div class="pl-note muted small">
+        「开始导入」会逐首拉取歌词并写入曲库：单并发、每首间隔 0.6 秒，失败自动退避重试 3 次。
+        千首歌单约需 10–20 分钟，可随时暂停 / 停止；进度会保存，刷新页面后从「续跑未导入」继续。
+        导入期间云同步推送合并到结束后一次性执行。已导入的曲目不会被重复创建。
+      </div>
+    </div>
+  </div>
+  <div class="dlg-foot"><button class="btn ghost" type="button" onclick="this.closest('dialog').close()">关闭</button></div>
 </dialog>
 
 <dialog id="dlg-search" class="dlg wide" aria-labelledby="sr-h">

@@ -6,6 +6,7 @@ import { openSong, updateSongHeader } from './song.js';
 import { loadSongAudio } from './player.js';
 import { readTextFile } from './editor.js';
 import { cloudAudioReady, cacheSongAudio, cacheAllAudio, removeSongAudioCache } from './cloud.js';
+import { getActivePlaylist } from './playlist-core.js';
 
 const SOURCE_LABEL = { local: '本地', netease: '网易云', lrclib: 'LRCLIB', marumaru: 'Marumaru' };
 const LANG_LABEL = { ja: '日语', en: '英语', ko: '韩语' };
@@ -33,32 +34,101 @@ export async function refreshLibrary() {
   renderLibrary();
 }
 
+function songBadges(s) {
+  const badges = [];
+  if (s.lang) badges.push(`<span class="badge lang" title="语种：${LANG_LABEL[s.lang] || s.lang}">${LANG_LABEL[s.lang] || s.lang}</span>`);
+  if (s.hasAudio) badges.push('<span class="badge ok" title="已上传音频">♪ 音频</span>');
+  if (s.timeline === 'synced') badges.push('<span class="badge" title="有同步时间轴">同步</span>');
+  else if (s.timeline === 'synthetic') badges.push('<span class="badge warn" title="纯文本歌词，时间为估算，可打轴">估算</span>');
+  else badges.push('<span class="badge warn">无歌词</span>');
+  if (s.editedCount) badges.push(`<span class="badge edit" title="手动修改过的行">✎ ${s.editedCount}</span>`);
+  return badges;
+}
+
+const PLAYLIST_STATUS = {
+  pending: '待导入', imported: '已导入', failed: '导入失败 · 点击重试', 'no-lyric': '无歌词',
+};
+
+/** 选中歌单时，按歌单原始顺序渲染（未导入项显示占位，点击可单首补导）。 */
+function renderPlaylistItems(list, playlist, q, lang) {
+  const bySourceId = new Map(state.songs
+    .filter((s) => s.source === 'netease' && s.sourceId)
+    .map((s) => [String(s.sourceId), s]));
+  const byLocalId = new Map(state.songs.map((s) => [s.id, s]));
+  const tracks = (Array.isArray(playlist.tracks) ? playlist.tracks : []);
+  const rows = tracks.map((t) => {
+    const linked = (t.localId && byLocalId.get(t.localId)) || bySourceId.get(String(t.id)) || null;
+    return { t, linked };
+  }).filter(({ t, linked }) => {
+    const hay = `${t.title || ''} ${t.artist || ''} ${linked?.title || ''} ${linked?.artist || ''}`.toLowerCase();
+    return (!q || hay.includes(q)) && (!lang || linked?.lang === lang);
+  });
+  if (!rows.length) {
+    list.replaceChildren(h('div', {
+      class: 'lib-empty muted',
+      text: tracks.length ? '该歌单里没有匹配的歌曲' : '歌单为空，或元数据尚未补齐。打开「歌单」管理面板重新读取。',
+    }));
+    return;
+  }
+  list.replaceChildren(...rows.map(({ t, linked }) => {
+    const label = PLAYLIST_STATUS[t.status] || t.status || '待导入';
+    const badges = linked ? songBadges(linked) : [];
+    if (!linked) badges.push('<span class="badge warn">未导入</span>');
+    if (!t.title) badges.push('<span class="badge">元数据待补齐</span>');
+    const item = h('div', {
+      role: 'button', tabindex: '0',
+      class: `lib-item pl-item${linked && state.song?.id === linked.id ? ' current' : ''}`,
+      dataset: { id: linked?.id || '', playlistTrack: String(t.id) },
+      html: `<div class="lib-info">
+               <div class="lib-title">${escapeHTML(t.title || linked?.title || `曲目 ${t.id}`)}</div>
+               <div class="lib-meta">${escapeHTML(t.artist || linked?.artist || '')}${t.artist ? ' · ' : ''}${escapeHTML(label)}</div>
+               <div class="lib-badges">${badges.join('')}</div>
+             </div>`,
+    });
+    const open = async () => {
+      if (linked) {
+        await openSong(linked.id);
+        renderLibrary();
+        if (window.matchMedia('(max-width: 900px)').matches) toggleSidebar(false);
+      } else {
+        bus.emit('playlist:import-track', { playlistId: playlist.id, trackId: String(t.id) });
+      }
+    };
+    item.addEventListener('click', () => { open().catch(() => {}); });
+    item.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      open().catch(() => {});
+    });
+    return item;
+  }));
+}
+
 function renderLibrary() {
   if (drag) return; // 拖动中不重建列表
   const q = $('#lib-filter').value.trim().toLowerCase();
   const lang = $('#lib-lang')?.value || '';
   const list = $('#lib-list');
+  const playlist = getActivePlaylist(state.settings);
   const items = state.songs.filter(s => (!q || `${s.title} ${s.artist} ${s.album}`.toLowerCase().includes(q))
     && (!lang || s.lang === lang));
-  const count = state.songs.length;
+  const count = playlist ? (Array.isArray(playlist.tracks) ? playlist.tracks.length : 0) : state.songs.length;
   const countEl = $('#lib-count');
   countEl.textContent = String(count);
   if (lastLibCount !== null && count > lastLibCount) pulseCount(countEl);
   lastLibCount = count;
   renderCacheSummary();
-  list.classList.toggle('filtering', !!(q || lang));
+  list.classList.toggle('filtering', !!(q || lang || playlist));
+  if (playlist) {
+    renderPlaylistItems(list, playlist, q, lang);
+    return;
+  }
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'lib-empty muted', text: state.songs.length ? '没有匹配的歌曲' : '曲库为空。导入本地歌曲或联网搜索歌词后会保存在这里。' }));
     return;
   }
   list.replaceChildren(...items.map(s => {
-    const badges = [];
-    if (s.lang) badges.push(`<span class="badge lang" title="语种：${LANG_LABEL[s.lang] || s.lang}">${LANG_LABEL[s.lang] || s.lang}</span>`);
-    if (s.hasAudio) badges.push('<span class="badge ok" title="已上传音频">♪ 音频</span>');
-    if (s.timeline === 'synced') badges.push('<span class="badge" title="有同步时间轴">同步</span>');
-    else if (s.timeline === 'synthetic') badges.push('<span class="badge warn" title="纯文本歌词，时间为估算，可打轴">估算</span>');
-    else badges.push('<span class="badge warn">无歌词</span>');
-    if (s.editedCount) badges.push(`<span class="badge edit" title="手动修改过的行">✎ ${s.editedCount}</span>`);
+    const badges = songBadges(s);
     // div 而非 button：HTML 不允许 button 嵌套 button（删除按钮）
     const item = h('div', {
       role: 'button',
@@ -181,6 +251,7 @@ function renderCacheSummary() {
 let drag = null;
 
 function startDrag(e, item) {
+  if (getActivePlaylist(state.settings)) { toast('歌单视图按歌单顺序排列，不能拖动排序'); return; }
   if ($('#lib-filter').value.trim() || ($('#lib-lang')?.value || '')) { toast('请先清空筛选再拖动排序'); return; }
   e.preventDefault();
   const list = $('#lib-list');

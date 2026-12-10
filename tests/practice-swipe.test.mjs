@@ -259,7 +259,7 @@ test('AI 简短释义保存失败后不会在卡片内伪装成已保存', async
   assert.equal(Object.values(notes).some(n => n.meaning === '测试释义'), false);
 });
 
-test('点出处歌词再返回保留卡片、背面、上一题和抽题次数，同时刷新释义', async t => {
+test('离开练习再返回保留卡片、背面、上一题和抽题次数，同时刷新释义', async t => {
   const original = api.vocab;
   t.mock.method(api, 'vocab', async sid => ({
     entries: (await original(sid)).entries.map(e => ({
@@ -274,8 +274,7 @@ test('点出处歌词再返回保留卡片、背面、上一题和抽题次数�
   card.listeners.click();
   const current = frontWord();
   const before = progress();
-  elements.get('#pr-back').children.find(e => e.className === 'pr-exs')
-    .children[0].listeners.click({ stopPropagation() {} });
+  bus.emit('app:mode', 'lyrics');
   assert.equal(state.appMode, 'lyrics');
   for (const note of Object.values(notes)) note.meaning = '更新后的释义';
   state.appMode = 'practice';

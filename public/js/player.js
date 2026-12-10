@@ -50,6 +50,7 @@ export function isPlaying() {
 }
 
 export function play() {
+  stopLinePreview();
   if (player.mode === 'timer') {
     if (!player.timerRunning) {
       player.timerRunning = true;
@@ -87,6 +88,7 @@ export function setRate(rate, { save = true } = {}) {
     player.timerStartedAt = performance.now();
   }
   player.rate = rate;
+  if (previewAudio) previewAudio.playbackRate = rate;
   const a = audio();
   a.playbackRate = rate;
   a.defaultPlaybackRate = rate;
@@ -112,6 +114,7 @@ export function applyVolume() {
   const muted = s.muted === true;
   const vol = Math.max(0, Math.min(1, Number(s.volume ?? 1)));
   audio().volume = muted ? 0 : vol;
+  if (previewAudio) previewAudio.volume = muted ? 0 : vol;
   const slider = $('#volume');
   if (slider) {
     slider.value = String(vol);
@@ -154,6 +157,7 @@ export function stepVolume(d) {
 // ------------------------------------------------------------ 音源
 let audioLoadToken = 0;
 export function loadSongAudio(song) {
+  stopLinePreview();
   const a = audio();
   const token = ++audioLoadToken;
   clearSegment();
@@ -367,6 +371,69 @@ export function playLines(lineIds, { loop = false } = {}) {
 export function playLine(line, { loop = false } = {}) {
   if (!line) return;
   playLines([line.id], { loop });
+}
+
+let previewAudio = null;
+let previewGeneration = 0;
+let previewFrame = null;
+
+export function stopLinePreview() {
+  previewGeneration++;
+  if (previewFrame !== null) cancelAnimationFrame(previewFrame);
+  previewFrame = null;
+  if (previewAudio) {
+    previewAudio.pause();
+    previewAudio.removeAttribute('src');
+    previewAudio = null;
+  }
+}
+
+/** 不切换当前歌曲，以独立音频播放词条出处的一句。 */
+export async function playLinePreview(songId, lineId) {
+  stopLinePreview();
+  const generation = previewGeneration;
+  const song = state.song?.id === songId ? state.song : await api.song(songId);
+  if (generation !== previewGeneration) return false;
+  const lines = song?.lines || [];
+  const index = lines.findIndex(line => line.id === lineId);
+  if (index < 0) throw new Error('找不到这句歌词，歌曲可能已修改');
+  if (!song.audio) throw new Error('这首歌没有音频，请先上传或下载音频');
+  const url = await api.audioUrl(song.id, String(song.audio.size || '') + (song.updatedAt || ''));
+  if (generation !== previewGeneration) return false;
+  if (!url) throw new Error('找不到本地音频，请先下载或上传音频');
+  const { start, end } = segmentRange(lines, index);
+  const offset = Number(song.offset) || 0;
+  const segmentEnd = Math.max(0, end + offset);
+  const a = new Audio(url);
+  previewAudio = a;
+  a.volume = state.settings.muted ? 0 : Math.max(0, Math.min(1, Number(state.settings.volume ?? 1)));
+  a.playbackRate = player.rate;
+  a.preservesPitch = state.settings.preservePitch !== false;
+  a.currentTime = Math.max(0, start + offset);
+  const finish = () => { if (previewAudio === a) stopLinePreview(); };
+  a.addEventListener('ended', finish);
+  a.addEventListener('timeupdate', () => { if (a.currentTime >= segmentEnd) finish(); });
+  a.addEventListener('error', () => {
+    if (previewAudio !== a) return;
+    finish();
+    toast('片段播放失败：音频格式不受支持或文件不可用', { error: true });
+  });
+  pause();
+  try {
+    await a.play();
+  } catch (error) {
+    if (previewAudio === a) { finish(); throw error; }
+    return false;
+  }
+  if (previewAudio !== a) return false;
+  const checkEnd = () => {
+    if (previewAudio !== a) return;
+    if (a.currentTime >= segmentEnd) { finish(); return; }
+    previewFrame = requestAnimationFrame(checkEnd);
+  };
+  checkEnd();
+  if (song.timeline !== 'synced') toast('当前歌词时间轴为估算，片段可能不准确');
+  return true;
 }
 
 /** 练习当前多行选区：循环播放选中的整段，并退出多行选择模式 */
@@ -627,7 +694,7 @@ function updatePlayUI() {
 
 export function initPlayer() {
   const a = audio();
-  a.addEventListener('play', () => { startLoop(); updatePlayUI(); applyVolume(); });
+  a.addEventListener('play', () => { stopLinePreview(); startLoop(); updatePlayUI(); applyVolume(); });
   a.addEventListener('pause', () => { updatePlayUI(); syncHighlight(); });
   a.addEventListener('ended', updatePlayUI);
   a.addEventListener('timeupdate', () => { if (!isPlaying()) { syncHighlight(); updateTimeUI(); } });

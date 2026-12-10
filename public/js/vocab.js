@@ -1,6 +1,6 @@
 // 单词本：自动从歌词整理单词（vocab-core.js 按 line.words 统计，始终跟随你对分词 / 读音的编辑），
 // 显示 平假名 / 片假名 / 罗马音 / 原形 / 释义 / 例句；释义可机器翻译（api.online.translate 的 MyMemory 路径）
-// 或由 AI 补全（复用 ai.js 的配置），也可手动修改（手动 / 已有释义不会被 AI 覆盖）。
+// 或由 AI 校准机翻（复用 ai.js 的配置），手动和已有 AI 释义不会被覆盖。
 // 笔记存进设置（vocabNotes），随云同步传播。
 import { $, h, escapeHTML, toast, bus, debounce, downloadText } from './util.js';
 import { state } from './state.js';
@@ -147,17 +147,19 @@ function entryRow(e) {
     const tag = h('span', { class: `vb-src ${e.meaningSource || ''}`, text: e.meaning ? sourceLabel(e.meaningSource) : '' });
   const saveMeaning = debounce(async () => {
     const v = meaning.value.trim();
-    if (v === (e.meaning || '')) return;
-    e.meaning = v;
-    e.meaningSource = 'user';
-    tag.textContent = v ? '手动' : '';
-    tag.className = 'vb-src user';
     await saveNote(e, { meaning: v, source: 'user' });
   }, 600);
-  meaning.addEventListener('input', saveMeaning);
+  meaning.addEventListener('input', () => {
+    e.meaning = meaning.value.trim();
+    e.meaningSource = 'user';
+    tag.textContent = e.meaning ? '手动' : '';
+    tag.className = 'vb-src user';
+    aiOne.disabled = true;
+    saveMeaning();
+  });
 
   const aiOne = h('button', {
-      type: 'button', class: 'tool vb-ai-one', title: '用 AI 补全这个词的释义',
+      type: 'button', class: 'tool vb-ai-one', title: '用 AI 补全或校准机翻释义',
       html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 3.5l1.6 4.2 4.2 1.6-4.2 1.6L12 15.1l-1.6-4.2L6.2 9.3l4.2-1.6z"/><path d="M18 15l.8 2.1 2.2.8-2.2.8L18 21l-.8-2.3-2.2-.8 2.2-.8z"/></svg>',
     });
   aiOne.disabled = !canFillMeaning(e);
@@ -226,12 +228,18 @@ async function translateMissing({ auto = false } = {}) {
       chunk.forEach((e, j) => {
         const m = String(res.results?.[j] || '').trim();
         if (m && !e.meaning) {
-          e.meaning = m;
-          e.meaningSource = 'auto';
           items.push({ surface: e.t, kana: e.k, meaning: m, source: 'auto' });
         }
       });
-      if (items.length) await api.saveVocabNotes(items);
+      if (items.length) {
+        await api.saveVocabNotes(items);
+        const { vocabNotes } = await api.settings();
+        for (const e of chunk) {
+          if (e.meaningSource === 'user') continue;
+          const note = vocabNotes[e.t];
+          if (note) { e.meaning = note.meaning; e.meaningSource = note.source; }
+        }
+      }
       done += chunk.length;
       if ($('#vocab').offsetParent) renderVocab();
     }
@@ -259,9 +267,9 @@ async function requestMeaning(cfg, e, signal) {
   return requestWordMeaning(cfg, e, { signal });
 }
 
-/** 单条 AI 补全释义；已有释义 / 手动释义一律不动 */
+/** 单条 AI 补全或校准机翻释义；手动和已有 AI 释义不动。 */
 async function fillOneMeaning(e, btn = null) {
-  if (!canFillMeaning(e)) return toast('该词已有释义，AI 不会覆盖');
+  if (!canFillMeaning(e)) return toast('手动或已有 AI 释义不会被覆盖');
   const cfg = aiConfigOrGuide();
   if (!cfg) return;
   const status = $('#vb-status');
@@ -270,12 +278,16 @@ async function fillOneMeaning(e, btn = null) {
   if (btn) btn.disabled = true;
   try {
     const text = await requestMeaning(cfg, e);
-    if (!canFillMeaning(e)) return;   // 期间被手动填写，尊重用户输入
+    if (!canFillMeaning(e)) {
+      status.textContent = `「${e.t}」的释义已修改，保留现有内容`;
+      return;
+    }
     await api.saveVocabNotes([{ surface: e.t, kana: e.k, meaning: text, source: 'ai' }]);
     const note = (await api.settings()).vocabNotes[e.t];
     e.meaning = note.meaning;
     e.meaningSource = note.source;
-    status.textContent = `「${e.t}」的释义：${e.meaning}`;
+    status.textContent = note.source === 'ai'
+      ? `「${e.t}」的释义：${e.meaning}` : `「${e.t}」的释义已修改，保留现有内容`;
     renderVocab();
   } catch (err) {
     status.classList.add('error');
@@ -290,7 +302,7 @@ async function aiFillMissing() {
   if (vs.aiRun) { vs.aiRun.aborted = true; vs.aiRun.ctrl.abort(); return; }
   if (vs.translating) return toast('正在机翻释义，请等它结束');
   const todo = meaningTargets(filtered());
-  if (!todo.length) return toast('当前列表的单词都已有释义');
+  if (!todo.length) return toast('当前列表没有空释义或可校准的机翻');
   const cfg = aiConfigOrGuide();
   if (!cfg) return;
   const run = { aborted: false, done: 0, failed: 0, total: todo.length, ctrl: new AbortController(), lastError: '' };
@@ -345,7 +357,7 @@ function syncAiFillButton() {
   const btn = $('#vb-ai-fill');
   if (!btn) return;
   const running = !!vs.aiRun;
-  btn.textContent = running ? '停止 AI 补全' : 'AI 补全释义';
+  btn.textContent = running ? '停止 AI 补全' : 'AI 补全 / 校准释义';
   btn.classList.toggle('on', running);
   btn.disabled = !running && vs.translating;
 }

@@ -1,12 +1,13 @@
 // 卡片练习：题目来自单词本，按出现频率加权抽题（quiz-core.js）。
-// 正面 = 汉字 + 假名注音；背面 = 读音 / 释义 / 出处歌词，可跳到原句；AI 讲解按需请求并缓存。
+// 正面 = 汉字 + 假名注音；背面 = 读音 / 释义 / 出处歌词，可播放原句；AI 讲解按需请求并缓存。
 import { $, h, escapeHTML, toast, bus, debounce } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { cardFrontHTML, wordFuriganaHTML, hiraReadHTML, kataReadText } from './word-card.js';
 import { speak, stopSpeech, VOICES } from './tts.js';
 import { createDeck } from './quiz-core.js';
-import { highlightForm, jumpToLine } from './line-jump.js';
+import { highlightForm } from './line-jump.js';
+import { playLinePreview, stopLinePreview } from './player.js';
 import { loadConfig, openAiSettings } from './ai.js';
 import { getWordAnalysis, requestWordMeaning } from './ai-client.js';
 import { canFillMeaning, sourceLabel, cachedWordAnalysis } from './ai-word-core.js';
@@ -89,6 +90,7 @@ async function loadPracticeVocab({ preserveProgress = false } = {}) {
 
 function restart() {
   cancelNavigation();
+  stopLinePreview();
   stopSpeech();
   ps.deck = createDeck(ps.entries);
   ps.history = [];
@@ -130,6 +132,7 @@ function setStatus(msg, { error = false } = {}) {
 
 function next() {
   if (!ps.deck) return;
+  stopLinePreview();
   stopSpeech();
   if (ps.idx < ps.history.length - 1) {
     ps.idx++;
@@ -156,6 +159,7 @@ function next() {
 
 function prev() {
   if (ps.idx <= 0) { toast('已经是第一题'); return; }
+  stopLinePreview();
   stopSpeech();
   ps.idx--;
   ps.flipped = false;
@@ -336,7 +340,7 @@ function applyFaces(card, front, back, animate) {
 
 function speakButton(text, entry) {
   const btn = h('button', { type: 'button', class: 'btn small ghost pr-say', text: '🔊', title: '朗读单词', 'aria-label': '朗读单词' });
-  btn.addEventListener('click', async (ev) => { ev.stopPropagation(); if (await speak(text)) recordStudied(entry); });
+  btn.addEventListener('click', async (ev) => { ev.stopPropagation(); stopLinePreview(); if (await speak(text)) recordStudied(entry); });
   return btn;
 }
 
@@ -348,9 +352,14 @@ function backParts(e) {
 
   const songTitles = (e.songs || []).map(s => s.title).filter(Boolean);
   const examples = (e.examples || []).slice(0, 3).map(x => {
-    const btn = h('button', { type: 'button', class: 'pr-ex', title: '跳到这句歌词', lang: 'ja' });
+    const btn = h('button', { type: 'button', class: 'pr-ex', title: '播放这一句原曲', lang: 'ja' });
     btn.innerHTML = highlightForm(x.text, x.form || e.t) + (x.zh ? `<span class="pr-ex-zh">${escapeHTML(x.zh)}</span>` : '');
-    btn.addEventListener('click', (ev) => { ev.stopPropagation(); jumpToLine(x.songId, x.lineId); });
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      stopSpeech();
+      try { await playLinePreview(x.songId, x.lineId); }
+      catch (error) { toast(`播放这句失败：${error.message}`, { error: true }); }
+    });
     return btn;
   });
 
@@ -370,7 +379,7 @@ function backParts(e) {
 }
 
 function aiMeaningButton(e) {
-  const btn = h('button', { type: 'button', class: 'btn small ai-btn', text: 'AI 释义' });
+  const btn = h('button', { type: 'button', class: 'btn small ai-btn', text: e.meaning ? 'AI 校准' : 'AI 释义' });
   btn.addEventListener('click', async (ev) => {
     ev.stopPropagation();
     const cfg = aiConfigOrGuide();
@@ -388,7 +397,7 @@ function aiMeaningButton(e) {
     } catch (err) {
       toast('AI 释义失败：' + err.message, { error: true });
       btn.disabled = false;
-      btn.textContent = 'AI 释义';
+      btn.textContent = e.meaning ? 'AI 校准' : 'AI 释义';
     }
   });
   return btn;

@@ -28,11 +28,11 @@ export function validateMeaning(raw) {
   return { ok: true, text };
 }
 
-/** 该词条是否需要（且允许）补释义：绝不覆盖已有释义和手动释义 */
+/** 空释义和机翻可由 AI 校准，手动及已有 AI 释义保留。 */
 export function canFillMeaning(entry) {
   if (!entry) return false;
-  if (entry.meaning && String(entry.meaning).trim()) return false;
-  if (entry.meaningSource === 'user') return false;
+  if (entry.meaningSource === 'user' || entry.meaningSource === 'ai') return false;
+  if (entry.meaning && String(entry.meaning).trim() && entry.meaningSource && entry.meaningSource !== 'auto') return false;
   return !!String(entry.t || '').trim();
 }
 

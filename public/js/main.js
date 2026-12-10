@@ -6,7 +6,7 @@ import { applyDisplayClasses, renderSong, rerenderAllLines } from './render.js';
 import { setUserDict, ensureTokenizer } from './analyzer.js';
 import {
   initPlayer, setRate, stepRate, togglePlay, stepLine, toggleLoopCurrent, seekLyric, playLine, loopSelection,
-  player, noteUserScroll, startTapSync, tap, untap, tapSync, clearSegment, centerLine, RATES, calibrateOffset, stepVolume,
+  player, noteUserScroll, startTapSync, tap, untap, tapSync, clearSegment, centerLine, RATES, calibrateOffset, stepVolume, stopLinePreview,
 } from './player.js';
 import { selection } from './selection.js';
 import { initEditor, setEditing, openLineEditor, openFulltext, openHistory, openDictionary } from './editor.js';
@@ -413,6 +413,7 @@ function initSelectionUI() {
 // ---------------------------------------------------------------- 应用模式（歌词 / 练习 / 单词本）
 function setAppMode(mode) {
   hideAllPopovers();
+  if (mode !== 'practice') stopLinePreview();
   state.appMode = mode;
   document.body.dataset.app = mode;
   $$('button[data-app]').forEach(b => b.classList.toggle('active', b.dataset.app === mode));

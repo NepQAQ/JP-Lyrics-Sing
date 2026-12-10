@@ -26,9 +26,12 @@ test('validateMeaning 长度上限：过长拒收，超长截断', () => {
   assert.equal(r.text.length, MAX_MEANING_LEN);
 });
 
-test('canFillMeaning 不覆盖已有释义与手动释义', () => {
+test('AI 可以校准机翻，但不能覆盖手动和已有 AI 释义', () => {
   assert.equal(canFillMeaning({ t: '君', meaning: '', meaningSource: 'auto' }), true);
-  assert.equal(canFillMeaning({ t: '君', meaning: '你', meaningSource: 'auto' }), false);
+  assert.equal(canFillMeaning({ t: '君', meaning: '你', meaningSource: 'auto' }), true);
+  assert.equal(canFillMeaning({ t: '君', meaning: '你', meaningSource: '' }), true);
+  assert.equal(canFillMeaning({ t: '君', meaning: '你', meaningSource: 'ai' }), false);
+  assert.equal(canFillMeaning({ t: '君', meaning: '你', meaningSource: 'user' }), false);
   assert.equal(canFillMeaning({ t: '君', meaning: '', meaningSource: 'user' }), false);
   assert.equal(canFillMeaning({ t: '  ', meaning: '' }), false);
   assert.equal(canFillMeaning(null), false);
@@ -37,11 +40,12 @@ test('canFillMeaning 不覆盖已有释义与手动释义', () => {
 test('meaningTargets 只留待补词条并按频率降序', () => {
   const list = meaningTargets([
     { t: 'a', meaning: '', count: 2 },
-    { t: 'b', meaning: '已有', count: 9 },
+    { t: 'b', meaning: '已有', meaningSource: 'ai', count: 9 },
     { t: 'c', meaning: '', meaningSource: 'user', count: 9 },
     { t: 'd', meaning: '', count: 7 },
+    { t: 'e', meaning: '机翻', meaningSource: 'auto', count: 4 },
   ]);
-  assert.deepEqual(list.map(e => e.t), ['d', 'a']);
+  assert.deepEqual(list.map(e => e.t), ['d', 'e', 'a']);
 });
 
 test('sourceLabel 区分手动 / AI / 机翻', () => {

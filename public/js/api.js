@@ -6,7 +6,7 @@
 import { cleanLine } from './state.js';
 import { sleep, downloadText, bus } from './util.js';
 import { buildVocab } from './vocab-core.js';
-import { makeAnalysisCache } from './ai-word-core.js';
+import { makeAnalysisCache, canFillMeaning } from './ai-word-core.js';
 import { detectLyricLang } from './langdetect.js';
 import { searchIndex, buildResultUrl } from './mmaru-index.js';
 
@@ -564,7 +564,9 @@ async function saveVocabNotes(items) {
     if (it.collectionIds?.some(id => !settings.vocabCollections.some(c => c.id === id))) throw new Error('所选词库不存在，请重新选择');
     if (it.studiedAt !== undefined && (!Number.isFinite(it.studiedAt) || it.studiedAt < 0)) throw new Error('学习时间无效');
     const old = notes[key] || {};
-    const keepMeaning = it.source === 'ai' && (old.source === 'user' || !!old.meaning?.trim());
+    const keepMeaning = it.source === 'ai'
+      ? !canFillMeaning({ t: key, meaning: old.meaning, meaningSource: old.source })
+      : it.source === 'auto' && (old.source === 'user' || old.source === 'ai' || !!old.meaning?.trim());
     const updatedAt = Math.max(Date.now(), (Number(old.updatedAt) || 0) + 1);
     const next = {
       kana: it.kana !== undefined ? String(it.kana || '') : (old.kana || ''),

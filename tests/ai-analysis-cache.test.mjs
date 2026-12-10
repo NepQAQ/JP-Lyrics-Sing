@@ -86,3 +86,21 @@ test('保存失败明确报错，重试只写入已有生成结果而不重复�
   assert.equal(calls, 1);
   assert.deepEqual((await api.settings()).vocabNotes['空'].analysis.data, data);
 });
+
+test('AI 可替换机翻并持久化；迟到结果不能覆盖手动或已有 AI 释义', async () => {
+  await api.saveVocabNotes([{ surface: '風', meaning: '机器结果', source: 'auto' }]);
+  await getWordAnalysis(cfg, { t: '風', k: 'かぜ', meaning: '机器结果', meaningSource: 'auto' });
+  let note = (await api.settings()).vocabNotes['風'];
+  assert.equal(note.meaning, '风；流动的空气');
+  assert.equal(note.source, 'ai');
+  await api.saveVocabNotes([{ surface: '風', meaning: '迟到的机翻', source: 'auto' }]);
+  await api.saveVocabNotes([{ surface: '風', meaning: '迟到的 AI', source: 'ai' }]);
+  note = (await api.settings()).vocabNotes['風'];
+  assert.equal(note.meaning, '风；流动的空气');
+  await api.saveVocabNotes([{ surface: '風', meaning: '我的解释', source: 'user' }]);
+  await api.saveVocabNotes([{ surface: '風', meaning: '迟到的 AI', source: 'ai' }]);
+  await api.saveVocabNotes([{ surface: '風', meaning: '迟到的机翻', source: 'auto' }]);
+  note = (await api.settings()).vocabNotes['風'];
+  assert.equal(note.meaning, '我的解释');
+  assert.equal(note.source, 'user');
+});

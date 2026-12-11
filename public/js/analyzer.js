@@ -430,9 +430,15 @@ export function hasUnreadDigits(words) {
   return Array.isArray(words) && words.some(w => !w.p && /^[0-9０-９]+$/.test(w.t) && (w.r || '') === w.t);
 }
 
-/** 整行罗马音：手动覆盖优先，否则由单词拼接 */
+/** 整行罗马音：手动编辑优先，其次来源罗马音，最后自动生成。 */
+export function usesSourceRomaji(line) {
+  return !line.romaji && !line.wordsEdited && !Object.keys(line.roMarks || {}).length
+    && typeof line.roma === 'string' && !!line.roma.trim();
+}
+
 export function lineRomaji(line) {
   if (line.romaji) return line.romaji;
+  if (usesSourceRomaji(line)) return line.roma.trim();
   return (line.words || []).filter(w => !w.p && w.r).map(w => w.r).join(' ');
 }
 

@@ -10,8 +10,32 @@ import { isCoarseTiming } from './timing.js';
 import { isEnglish, isKorean, isWordMarks } from './english.js';
 import { loadCMUDict } from './ipa.js';
 import { detectLyricLang } from './langdetect.js';
+import { normalizeNeteaseLine } from './netease-lyrics.js';
 
 let analysisGen = 0;
+const offeredNeteaseRepair = new Set();
+
+async function offerNeteaseAnnotationRepair(song) {
+  const source = song.lyricSource?.source || song.source;
+  if (source !== 'netease' || offeredNeteaseRepair.has(song.id)) return;
+  offeredNeteaseRepair.add(song.id);
+  const patches = [];
+  for (const line of song.lines || []) {
+    if (line.wordsEdited || line.romaji || line.ruby || line.roMarks
+        || line.enMarks || line.koMarks || line.enWords || line.koWords
+        || line.words?.some((word) => word.m && Object.keys(word.m).length)) continue;
+    const next = normalizeNeteaseLine(line);
+    if (next.text === line.text) continue;
+    patches.push({ id: line.id, text: next.text, wordTiming: next.wordTiming || null, words: null, romaVer: 0 });
+  }
+  if (!patches.length || !confirm(`发现 ${patches.length} 行网易云歌词含括号假名，是否移除重复注记？\n已手动编辑或标记的行不会改动，可在修改历史中撤销。`)) return;
+  await api.patchLines(song.id, patches, { record: true, note: '清理网易云括号假名' });
+  const byId = new Map(patches.map((patch) => [patch.id, patch]));
+  for (const line of song.lines) {
+    const patch = byId.get(line.id);
+    if (patch) Object.assign(line, patch);
+  }
+}
 
 /** 语种随歌曲恢复：存了 lang 就切到该语种；旧歌没存的按歌词自动识别一次并回写（不动全局设置）。 */
 function applySongLang(song) {
@@ -38,6 +62,11 @@ export async function openSong(id, { keepPosition = false } = {}) {
   } catch (e) {
     toast('打开失败：' + e.message, { error: true });
     return null;
+  }
+  try {
+    await offerNeteaseAnnotationRepair(song);
+  } catch (e) {
+    toast('清理括号假名失败：' + e.message, { error: true });
   }
   const sameSong = state.song?.id === song.id;
   state.song = song;
@@ -168,10 +197,15 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
  */
 export async function backfillNeteaseRoma(song = state.song) {
   if (isWordMarks() || !song?.lines?.length) return 0;
-  const src = song.source === 'netease' ? song : (song.lyricSource?.source === 'netease' ? song.lyricSource : null);
+  const src = song.lyricSource
+    ? (song.lyricSource.source === 'netease' ? song.lyricSource : null)
+    : (song.source === 'netease' ? song : null);
   if (!src?.sourceId || song.romaSynced) return 0;
-  const done = () => { song.romaSynced = true; api.patchSong(song.id, { romaSynced: true }).catch(() => {}); };
-  if (!song.lines.some(ln => !ln.wordsEdited && !ln.roma)) { done(); return 0; }
+  const done = async () => {
+    await api.patchSong(song.id, { romaSynced: true });
+    song.romaSynced = true;
+  };
+  if (!song.lines.some(ln => !ln.wordsEdited && !ln.roMarks && !ln.roma)) { await done(); return 0; }
   let data;
   try {
     data = await api.online.neteaseLyric(src.sourceId);
@@ -180,7 +214,6 @@ export async function backfillNeteaseRoma(song = state.song) {
     return 0;
   }
   if (state.song !== song) return 0;
-  done();
   // 同一首歌里原文相同的行（副歌）共用罗马音
   const byText = new Map();
   for (const l of data.lines || []) {
@@ -190,18 +223,21 @@ export async function backfillNeteaseRoma(song = state.song) {
   }
   const patches = [];
   for (const ln of song.lines) {
-    const roma = byText.get(normText(ln.text));
-    if (ln.wordsEdited || !roma || roma === ln.roma) continue;
+    const roma = byText.get(normText(normalizeNeteaseLine({ text: ln.text }).text));
+    if (ln.wordsEdited || ln.roMarks || ln.roma || !roma) continue;
     patches.push({ id: ln.id, roma, words: null, romaVer: 0 });
-    ln.roma = roma;
-    ln.words = null;
-    ln.romaVer = 0;
   }
   if (patches.length) {
     analysisGen++;   // 作废正在进行的分析，免得旧结果盖掉新状态
     await api.patchLines(song.id, patches, { record: false });
-    analyzeSong();
+    const byId = new Map(patches.map((patch) => [patch.id, patch]));
+    for (const ln of song.lines) {
+      const patch = byId.get(ln.id);
+      if (patch) Object.assign(ln, patch);
+    }
+    if (state.song === song) analyzeSong();
   }
+  await done();
   return patches.length;
 }
 

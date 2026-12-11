@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeConfig } from '../public/js/cloud.js';
 import { api } from '../public/js/api.js';
+import { normalizeNeteaseLine } from '../public/js/netease-lyrics.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
@@ -108,6 +109,43 @@ test('neteaseSongPayload：整首都是制作信息时抛错（批量队列标 n
       /没有可用歌词/
     );
   });
+});
+
+test('网易云注音括号只在汉字后清理，逐字时间轴随文本同步裁剪', async () => {
+    const lyric = {
+      id: 123,
+      lines: [{
+        time: 1, duration: 2, text: '心(こころ)を（歌って）',
+        romaji: 'ko ko ro wo',
+        wordTiming: [
+          { text: '心(', starttime: 1000, endtime: 1200 },
+          { text: 'こころ)', starttime: 1200, endtime: 1500 },
+          { text: 'を（歌って）', starttime: 1500, endtime: 3000 },
+        ],
+      }],
+    };
+    await withMockFetch(() => lyric, async () => {
+      const [line] = (await api.online.neteaseSongPayload({ id: 123 })).lines;
+      assert.equal(line.text, '心を（歌って）');
+      assert.equal(line.roma, 'ko ko ro wo');
+      assert.deepEqual(line.wordTiming.map((word) => word.text), ['心', 'を（歌って）']);
+      assert.equal(line.wordTiming[1].starttime, 1500);
+    });
+    assert.equal(normalizeNeteaseLine({ text: '愛（アイ）を(ああ) 永遠(とわ)' }).text, '愛を(ああ) 永遠');
+    assert.equal(normalizeNeteaseLine({ text: '歌 (うた) (yeah) 空（sora）' }).text, '歌 (うた) (yeah) 空（sora）');
+});
+
+test('注音清理遇到不匹配逐字内容时保留行时间并弃用不可信逐字时间', () => {
+    const originalWarn = console.warn;
+    const warnings = [];
+    console.warn = (...args) => warnings.push(args);
+    try {
+      const out = normalizeNeteaseLine({ time: 1, text: '心(こころ)', wordTiming: [{ text: '其他' }] });
+      assert.equal(out.text, '心');
+      assert.equal(out.time, 1);
+      assert.equal(out.wordTiming, null);
+      assert.equal(warnings.length, 1);
+    } finally { console.warn = originalWarn; }
 });
 
 test('歌单接口挂到 api.online，DEFAULT_SETTINGS 含新键', () => {

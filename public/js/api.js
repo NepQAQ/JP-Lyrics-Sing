@@ -4,6 +4,7 @@
 //               + Cloudflare Worker 代理（网易云 / Marumaru，路由见 worker/src/index.js）
 // 接口签名与衍生版 jp-lyrics-studio 的 server/app.py 保持一致，前端模块无需感知存储差异。
 import { cleanLine } from './state.js';
+import { normalizeNeteaseLine } from './netease-lyrics.js';
 import { sleep, downloadText, bus } from './util.js';
 import { buildVocab } from './vocab-core.js';
 import { makeAnalysisCache, canFillMeaning } from './ai-word-core.js';
@@ -951,6 +952,9 @@ async function replaceLyrics(id, payload) {
     if (payload.timeline) timeline = payload.timeline;
 
     if (keepEdits && songRec.lines && songRec.lines.length) {
+      const oldSource = songRec.lyricSource || { source: songRec.source, sourceId: songRec.sourceId };
+      const sourceChanged = payload.source && (oldSource.source !== payload.source
+        || String(oldSource.sourceId || '') !== String(payload.sourceId || ''));
       const pool = new Map();
       for (const old of songRec.lines) {
         const key = normKey(old.text);
@@ -968,8 +972,13 @@ async function replaceLyrics(id, payload) {
           usedIds.add(old.id);
         }
         for (const k of ['words', 'wordsEdited', 'romaji', 'ruby', 'roma', 'romaVer', 'enMarks', 'koMarks', 'enWords', 'koWords', 'enIpa', 'koRomaji', 'roMarks', 'koRoMarks']) {
+          if (sourceChanged && (k === 'roma' || k === 'romaVer')) continue;
           const empty = (v) => v == null || v === false || v === '';
           if (empty(ln[k]) && !empty(old[k])) ln[k] = deepClone(old[k]);
+        }
+        if (!ln.wordsEdited && (sourceChanged || (ln.roma || '') !== (old.roma || ''))) {
+          ln.words = null;
+          ln.romaVer = 0;
         }
         if (!ln.zh && old.zh) ln.zh = old.zh;
         if (!ln.wordTiming && old.wordTiming && Math.abs(old.time - ln.time) < 0.5) {
@@ -990,6 +999,7 @@ async function replaceLyrics(id, payload) {
     }
     if (payload.source) {
       songRec.lyricSource = { source: payload.source, sourceId: String(payload.sourceId || '') };
+      songRec.romaSynced = false;
     }
     songRec.updatedAt = now();
     addHistory(t, id, [{
@@ -1176,7 +1186,7 @@ async function neteaseLyric(id) {
   if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
   const data = await proxyJson(`/api/lyric?id=${encodeURIComponent(id)}`, { timeout: 15000 });
   if (!Array.isArray(data.lines) || !data.lines.length) throw new Error('该歌曲没有歌词');
-  return data;
+  return { ...data, lines: data.lines.map(normalizeNeteaseLine) };
 }
 
 /**

@@ -13,6 +13,7 @@ import { detectLyricLang } from './langdetect.js';
 import { normalizeNeteaseLine } from './netease-lyrics.js';
 
 let analysisGen = 0;
+const ROMA_SYNC_VERSION = 2;
 const offeredNeteaseRepair = new Set();
 
 async function offerNeteaseAnnotationRepair(song) {
@@ -192,20 +193,20 @@ export async function analyzeSong({ onlyUnedited = false, force = false } = {}) 
 
 // ---------------------------------------------------------------- 网易云罗马音（来源读音）
 /**
- * 旧版本从网易云导入 / 绑定的歌没有保存罗马音：打开时按来源 ID 补取一次，按原文匹配写到各行（roma），
- * 再重新分析。结果记在 song.romaSynced，不重复请求；网络失败不记，下次打开再试。返回补上的行数。
+ * 按当前网易云来源 ID 补取罗马音并按原文匹配；升级后重新补取一次以修复旧版缺少的来源读音。
+ * 结果版本记在 song.romaSynced；网络或保存失败不记，下次打开再试。
  */
 export async function backfillNeteaseRoma(song = state.song) {
   if (isWordMarks() || !song?.lines?.length) return 0;
   const src = song.lyricSource
     ? (song.lyricSource.source === 'netease' ? song.lyricSource : null)
     : (song.source === 'netease' ? song : null);
-  if (!src?.sourceId || song.romaSynced) return 0;
+  if (!src?.sourceId || song.romaSynced === ROMA_SYNC_VERSION) return 0;
   const done = async () => {
-    await api.patchSong(song.id, { romaSynced: true });
-    song.romaSynced = true;
+    await api.patchSong(song.id, { romaSynced: ROMA_SYNC_VERSION });
+    song.romaSynced = ROMA_SYNC_VERSION;
   };
-  if (!song.lines.some(ln => !ln.wordsEdited && !ln.roMarks && !ln.roma)) { await done(); return 0; }
+  if (!song.lines.some(ln => !ln.wordsEdited && !ln.roMarks && !ln.romaji)) { await done(); return 0; }
   let data;
   try {
     data = await api.online.neteaseLyric(src.sourceId);
@@ -224,7 +225,7 @@ export async function backfillNeteaseRoma(song = state.song) {
   const patches = [];
   for (const ln of song.lines) {
     const roma = byText.get(normText(normalizeNeteaseLine({ text: ln.text }).text));
-    if (ln.wordsEdited || ln.roMarks || ln.roma || !roma) continue;
+    if (ln.wordsEdited || ln.roMarks || ln.romaji || !roma || ln.roma === roma) continue;
     patches.push({ id: ln.id, roma, words: null, romaVer: 0 });
   }
   if (patches.length) {
@@ -445,12 +446,14 @@ export async function fetchWordTiming(song = state.song, { quiet = false } = {})
   }
   const patches = [];
   let romaLines = 0;
+  const lyricSource = song.lyricSource?.source || song.source;
   for (const p of best.pairs) {
     const patch = { id: p.ln.id, wordTiming: p.words };
     p.ln.wordTiming = p.words;
     if (!p.ln.zh && p.zh) { patch.zh = p.zh; p.ln.zh = p.zh; renderLineContent(p.ln); }
-    // 网易云同时给了这一句的罗马音：存到行上，分析时用它校正读音（手动编辑过分词的行不动）
-    if (!isWordMarks() && !p.ln.wordsEdited && p.roma && p.roma !== p.ln.roma) {
+    // 网易云来源只使用所选曲目的罗马音，避免并行补时间轴时混入其他版本。
+    if (!isWordMarks() && lyricSource !== 'netease' && !p.ln.wordsEdited
+        && !p.ln.romaji && !p.ln.roMarks && !p.ln.roma && p.roma) {
       patch.roma = p.roma;
       patch.words = null;
       patch.romaVer = 0;

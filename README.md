@@ -134,7 +134,7 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 
 - `yrc` 逐字时间轴（不是每首歌都有，没有时回退到行级时间轴 + PetitLyrics 匹配）；
 - `tlyric` / `ytlrc` 人工中文翻译，与歌词行同源，天然对齐；
-- `yromalrc` 罗马音。
+- `yromalrc` / `romalrc` 罗马音，优先使用当前绑定的网易云版本；旧歌打开时会重新尝试补取，手动修改的读音和标记不受影响。
 
 前端默认指向已部署的代理地址，可用以下方式覆盖或关闭：
 

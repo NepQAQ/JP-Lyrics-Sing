@@ -262,7 +262,7 @@ async function handleLyric(request, url, env, ctx) {
   const cached = await cachedJson(
     ctx,
     request,
-    'lyric',
+    'lyric-v2',
     { id: target.id },
     LYRIC_CACHE_TTL,
     async () => fetchLyricData(target)
@@ -803,7 +803,10 @@ async function fetchLyricData(target) {
   api.searchParams.set('id', String(target.id));
   api.searchParams.set('lv', '-1');
   api.searchParams.set('tv', '-1');
+  api.searchParams.set('rv', '-1');
   api.searchParams.set('yv', '-1');
+  api.searchParams.set('ytv', '-1');
+  api.searchParams.set('yrv', '-1');
 
   const response = await fetchUpstream(api.toString());
   if (!response.ok) {

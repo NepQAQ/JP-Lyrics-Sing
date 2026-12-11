@@ -1184,7 +1184,7 @@ async function neteaseSearch(q, limit = 8) {
 
 async function neteaseLyric(id) {
   if (neteaseDisabled()) throw new Error('网易云源已禁用（localStorage jplrc-proxy-off=1）');
-  const data = await proxyJson(`/api/lyric?id=${encodeURIComponent(id)}`, { timeout: 15000 });
+  const data = await proxyJson(`/api/lyric?id=${encodeURIComponent(id)}&v=2`, { timeout: 15000 });
   if (!Array.isArray(data.lines) || !data.lines.length) throw new Error('该歌曲没有歌词');
   return { ...data, lines: data.lines.map(normalizeNeteaseLine) };
 }

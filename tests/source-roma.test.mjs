@@ -68,7 +68,7 @@ test('补取罗马音使用当前绑定来源，保存失败不标记完成且�
     api.patchLines = async () => { state.song = null; };
     assert.equal(await backfillNeteaseRoma(song), 1);
     assert.equal(song.lines[0].roma, 'yu me');
-    assert.equal(song.romaSynced, 2);
+    assert.equal(song.romaSynced, 3);
   } finally {
     api.online.neteaseLyric = oldFetch;
     api.patchLines = oldPatchLines;
@@ -102,10 +102,37 @@ test('旧版已尝试的网易云歌曲重新补取同源罗马音，保留手�
     assert.equal(song.lines[1].roma, undefined);
     assert.equal(song.lines[2].roma, undefined);
     assert.equal(song.lines[3].roma, undefined);
-    assert.equal(song.romaSynced, 2);
+    assert.equal(song.romaSynced, 3);
     state.song = song;
     assert.equal(await backfillNeteaseRoma(song), 0);
     assert.equal(fetches, 1);
+  } finally {
+    api.online.neteaseLyric = oldFetch;
+    api.patchLines = oldPatchLines;
+    api.patchSong = oldPatchSong;
+    state.song = null;
+  }
+});
+
+test('重复歌词按时间匹配对应的来源罗马音', async () => {
+  state.settings = { songLang: 'ja' };
+  const song = { id: 'song', source: 'netease', sourceId: '123', romaSynced: 2, lines: [
+    { id: 'a', time: 10, text: '夢' },
+    { id: 'b', time: 30, text: '夢' },
+  ] };
+  state.song = song;
+  const oldFetch = api.online.neteaseLyric;
+  const oldPatchLines = api.patchLines;
+  const oldPatchSong = api.patchSong;
+  try {
+    api.online.neteaseLyric = async () => ({ lines: [
+      { time: 10, text: '夢', romaji: 'first' },
+      { time: 30, text: '夢', romaji: 'second' },
+    ] });
+    api.patchLines = async () => { state.song = null; };
+    api.patchSong = async () => {};
+    assert.equal(await backfillNeteaseRoma(song), 2);
+    assert.deepEqual(song.lines.map(line => line.roma), ['first', 'second']);
   } finally {
     api.online.neteaseLyric = oldFetch;
     api.patchLines = oldPatchLines;

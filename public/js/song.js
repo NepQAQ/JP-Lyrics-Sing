@@ -13,7 +13,7 @@ import { detectLyricLang } from './langdetect.js';
 import { normalizeNeteaseLine } from './netease-lyrics.js';
 
 let analysisGen = 0;
-const ROMA_SYNC_VERSION = 2;
+const ROMA_SYNC_VERSION = 3;
 const offeredNeteaseRepair = new Set();
 
 async function offerNeteaseAnnotationRepair(song) {
@@ -215,16 +215,26 @@ export async function backfillNeteaseRoma(song = state.song) {
     return 0;
   }
   if (state.song !== song) return 0;
-  // 同一首歌里原文相同的行（副歌）共用罗马音
+  // 同一句歌词可能多次出现且读法不同，按时间选择对应的来源行。
   const byText = new Map();
   for (const l of data.lines || []) {
     const roma = typeof l.romaji === 'string' ? l.romaji.trim() : '';
     const key = normText(l.text || '');
-    if (roma && key && !byText.has(key)) byText.set(key, roma);
+    if (!roma || !key) continue;
+    if (!byText.has(key)) byText.set(key, []);
+    byText.get(key).push({ roma, time: l.time });
   }
   const patches = [];
   for (const ln of song.lines) {
-    const roma = byText.get(normText(normalizeNeteaseLine({ text: ln.text }).text));
+    const matches = byText.get(normText(normalizeNeteaseLine({ text: ln.text }).text)) || [];
+    let best = matches[0];
+    if (Number.isFinite(ln.time)) {
+      for (const match of matches) {
+        if (Number.isFinite(match.time) && (!Number.isFinite(best?.time)
+            || Math.abs(match.time - ln.time) < Math.abs(best.time - ln.time))) best = match;
+      }
+    }
+    const roma = best?.roma;
     if (ln.wordsEdited || ln.roMarks || ln.romaji || !roma || ln.roma === roma) continue;
     patches.push({ id: ln.id, roma, words: null, romaVer: 0 });
   }

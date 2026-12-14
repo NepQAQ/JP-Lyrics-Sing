@@ -307,14 +307,17 @@ async function boot() {
   bus.on('song:closed', () => { loadSongAudio(null); renderSong(); updateSongHeader(); });
 
   try { setUserDict(await api.dictionary()); } catch {}
-  await refreshLibrary();
-  renderSong();
-  updateSongHeader();
+  // song:opened renders the selected row and the populated lyrics together.
+  await refreshLibrary({deferRender:true});
   let last = null;
   try { last = localStorage.getItem('jls-last-song'); } catch {}
   if (!(last && state.songs.some(s => s.id === last))) last = state.songs[0]?.id || null;
-  if (last) await openSong(last);
-  setAppMode('lyrics');
+  if (!last || !await openSong(last)) {
+    renderSong();
+    updateSongHeader();
+    if(last) await refreshLibrary();
+  }
+  if(state.appMode==='lyrics') setAppMode('lyrics');
 }
 
 boot().catch(error => {

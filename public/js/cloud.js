@@ -274,7 +274,7 @@ async function pullAndMerge() {
     const [userData, list, localSongs] = await Promise.all([
       authFetch('/api/cloud/user-data'),
       authFetch('/api/cloud/songs'),
-      api.rawSongs(),
+      api.cloudCatalog(),
     ]);
     const remoteSongs = list.songs || [];
     const remoteConfig = parseJsonSafe(userData.configJson);
@@ -323,24 +323,28 @@ async function applyRemoteUserData(remoteConfig, remoteDict) {
   if (remoteConfig && typeof remoteConfig === 'object' && Object.keys(remoteConfig).length) {
     const local = await api.settings();
     const merged = mergeConfig(local, remoteConfig);
-    applyingRemote = true;
-    try {
-      await api.saveSettings(merged); // local:dirty 被吞掉
-    } finally {
-      applyingRemote = false;
+    if (JSON.stringify(local) !== JSON.stringify(merged)) {
+      applyingRemote = true;
+      try {
+        await api.saveSettings(merged); // local:dirty 被吞掉
+      } finally {
+        applyingRemote = false;
+      }
+      bus.emit('cloud:config-applied', { config: merged });
     }
-    bus.emit('cloud:config-applied', { config: merged });
   }
   if (remoteDict && typeof remoteDict === 'object' && Object.keys(remoteDict).length) {
     const local = await api.dictionary();
     const merged = mergeDictionary(local, remoteDict);
-    applyingRemote = true;
-    try {
-      await api.putDictionaryRaw(merged);
-    } finally {
-      applyingRemote = false;
+    if (JSON.stringify(local) !== JSON.stringify(merged)) {
+      applyingRemote = true;
+      try {
+        await api.putDictionaryRaw(merged);
+      } finally {
+        applyingRemote = false;
+      }
+      bus.emit('cloud:dict-applied', { dict: merged });
     }
-    bus.emit('cloud:dict-applied', { dict: merged });
   }
 }
 
@@ -388,7 +392,7 @@ async function applyRemoteSongs(remoteSongs) {
 /** 补齐本地缺失 / 过期的音频缓存（「立即同步」时调用）。 */
 async function downloadMissingAudio() {
   if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
     if (!song.audio) continue;
@@ -420,7 +424,7 @@ async function downloadMissingAudio() {
  */
 async function uploadMissingAudio() {
   if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   const ids = songsNeedingAudioUpload(songs, loadAudioSigs());
   const byId = new Map((songs || []).filter((s) => s?.id).map((s) => [s.id, s]));
   let count = 0;
@@ -852,11 +856,11 @@ export function cloudAudioReady() {
 /**
  * 下载单曲音频到本设备 IndexedDB（带进度）。进度与完成经 bus 广播：
  * cache:progress { songId, loaded, total } / cache:changed { songId } / cache:error { songId, error }。
- * songRecord 可传 api.rawSongs() 的完整记录避免批量时重复读库。
+ * songRecord 可传 api.cloudCatalog() 的摘要记录避免批量时重复读库。
  */
 export async function cacheSongAudio(id, songRecord) {
   if (!cloudAudioReady()) throw new Error('云同步未配置');
-  const song = songRecord || (await api.rawSongs()).find((s) => s?.id === id);
+  const song = songRecord || await api.rawSong(id);
   if (!song?.audio) throw new Error('该歌曲没有云端音频');
   const blob = await downloadAudio(id, song.audio.mime, (loaded, total) => {
     bus.emit('cache:progress', { songId: id, loaded, total });
@@ -869,7 +873,7 @@ export async function cacheSongAudio(id, songRecord) {
 /** 全部下载：补齐缺失与过期的本设备缓存（顺序执行），返回处理数量。 */
 export async function cacheAllAudio() {
   if (!cloudAudioReady()) return 0;
-  const songs = await api.rawSongs();
+  const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
     if (!song?.audio) continue;

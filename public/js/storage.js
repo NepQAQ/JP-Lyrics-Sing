@@ -68,7 +68,10 @@ async function idbPut(store, value) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(store, 'readwrite');
     const request = tx.objectStore(store).put(value);
-    tx.oncomplete = () => resolve(request.result);
+    tx.oncomplete = () => {
+      if(store==='songs') bus.emit('catalog:write',{id:value.id,song:value});
+      resolve(request.result);
+    };
     tx.onabort = () => reject(tx.error || new Error('IndexedDB 提交失败'));
   });
 }
@@ -98,7 +101,9 @@ async function songTx(id, fn, { notify = true } = {}) {
     t.oncomplete = () => {
       if (!settled) {
         settled = true;
+        bus.emit('catalog:write',{id,song:songRef});
         if (notify && !isStudy(id)) bus.emit('local:dirty', { type: 'song', id });
+        if (notify && isStudy(id)) bus.emit('study:dirty');
         resolve(result !== undefined ? result : songRef);
       }
     };

@@ -57,7 +57,7 @@ export function setAppMode(mode) {
       finishTapSync(false);
     }
     setFocus(false);
-    setEditing(false);
+    if(state.editing) setEditing(false);
   }
   if (mode !== 'practice') {
     stopLinePreview();

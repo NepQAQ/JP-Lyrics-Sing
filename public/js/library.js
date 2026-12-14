@@ -8,7 +8,7 @@ import { readTextFile } from './editor.js';
 import { cloudAudioReady, cacheSongAudio, cacheAllAudio, removeSongAudioCache } from './cloud.js';
 import { getActivePlaylist, sortedPlaylistTracks, TRACK_SORT_MODES } from './playlist-core.js';
 import { openSongPlaylistPicker, setPlaylistSort, reorderPlaylist, removeTrackFromPlaylist, removePlaylistDuplicates } from './playlists.js';
-import { ensureTokenizer } from './analyzer.js';
+import { titleReadingsFor } from './analyzer.js';
 import { isStudy } from './studies.js';
 import { bindCover, resetCoverList } from './covers.js';
 import { toHiragana } from './kana.js';
@@ -24,13 +24,8 @@ let readingFailed = false;
 async function prepareTitleReadings(playlist) {
   const titles = (playlist.tracks || []).map((t) => t.title).filter((title) => title && !titleReadings.has(title));
   if (!titles.length) return;
-  const tokenizer = titles.some((title) => /[\u3400-\u9fff]/u.test(title)) ? await ensureTokenizer() : null;
-  for (const title of titles) {
-    const reading = tokenizer
-      ? tokenizer.tokenize(title).map((token) => token.reading && token.reading !== '*' ? token.reading : token.surface_form).join('')
-      : title;
-    titleReadings.set(title, toHiragana(reading));
-  }
+  const readings = titles.some(title=>/[\u3400-\u9fff]/u.test(title)) ? await titleReadingsFor(titles) : titles;
+  titles.forEach((title,i)=>titleReadings.set(title,toHiragana(readings[i])));
 }
 
 /** 数量角标：仅在曲库变多时脉冲两次（有限次、不循环；动效关闭时 CSS 侧自动跳过）。 */
@@ -45,13 +40,13 @@ function pulseCount(el) {
 
 let libraryRequest = 0;
 let latestLibraryLoad;
-export function refreshLibrary() {
+export function refreshLibrary({deferRender=false}={}) {
   // 启动时云端状态可能触发第二次刷新，打开上次歌曲前要等实际生效的请求。
-  latestLibraryLoad = loadLibrary(++libraryRequest);
+  latestLibraryLoad = loadLibrary(++libraryRequest,deferRender);
   return latestLibraryLoad;
 }
 
-async function loadLibrary(request) {
+async function loadLibrary(request,deferRender) {
   try {
     const rows = await api.songs();
     if (request !== libraryRequest) return latestLibraryLoad;
@@ -64,7 +59,7 @@ async function loadLibrary(request) {
     toast('曲库加载失败：' + e.message, { error: true });
     state.songs = [];
   }
-  renderLibrary();
+  if (!deferRender || !state.songs.length) renderLibrary();
 }
 
 function songBadges(s) {
@@ -856,8 +851,15 @@ export function initLibrary() {
     toast('音频下载失败：' + (error?.message || error), { error: true });
     renderLibrary();
   });
-  bus.on('cloud:status', () => refreshLibrary().catch(() => {}));
-  bus.on('auth:changed', () => refreshLibrary().catch(() => {}));
+  let showingAudio=cloudAudioReady();
+  const updateBadges=()=>{
+    const enabled=cloudAudioReady();
+    if(showingAudio===enabled) return;
+    showingAudio=enabled;
+    refreshLibrary().catch(()=>{});
+  };
+  bus.on('cloud:status', updateBadges);
+  bus.on('auth:changed', updateBadges);
   $('#lib-download-all')?.addEventListener('click', () => {
     cacheAllAudio()
       .then((n) => { if (n) toast(`已下载 ${n} 个音频到本设备`); })

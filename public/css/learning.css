@@ -312,3 +312,18 @@ body:has(#tapbar:not([hidden])) > .toast { top:calc(var(--top-h) + env(safe-area
 @media (max-width:380px) {
   .dlg :is(.sr-tab,.pl-tab) { font-size:12px; padding-inline:1px }
 }
+
+/* Keep the glass tint without resampling the lyric backdrop on every drawer frame. */
+@media (pointer:coarse) {
+  #library.sidebar,.vb-toolbar {
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+    background:color-mix(in srgb,var(--surface) 94%,transparent);
+  }
+  [data-theme=dusk] #library.sidebar {
+    background:linear-gradient(165deg,#1e295bf7,#303368fa 57%,#53365cfa 85%,#292b58fc);
+  }
+  #lib-list .lib-item { content-visibility:auto; contain-intrinsic-block-size:auto 86px }
+  #vocab .vb-row { content-visibility:auto; contain-intrinsic-block-size:auto 220px }
+  #lib-list .cover,#vocab .vb-row { box-shadow:none }
+}

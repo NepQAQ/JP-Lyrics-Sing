@@ -3,6 +3,7 @@
 //   在线歌词源 → 浏览器直连（LRCLIB / PetitLyrics / MyMemory 翻译）
 //               + Cloudflare Worker 代理（网易云 / Marumaru，路由见 worker/src/index.js）
 // 接口签名与衍生版 jp-lyrics-studio 的 server/app.py 保持一致，前端模块无需感知存储差异。
+import { songSummary } from './catalog.js';
 import { cleanLine } from './state.js';
 import { retimeLines } from './timing.js';
 import { downloadText, bus } from './util.js';
@@ -326,7 +327,7 @@ async function saveSettings(patch) {
     if (k in DEFAULT_SETTINGS) saved[k] = v;
   }
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved));
-  bus.emit('local:dirty', { type: 'settings' });
+  bus.emit('local:dirty', { type: 'settings', keys:Object.keys(patch || {}) });
   return readSettings();
 }
 
@@ -403,33 +404,73 @@ export function sortSongsByOrder(songs, order) {
   return [...fresh, ...known];
 }
 
+// Only retain lightweight metadata. Update it after committed writes, never on abort.
+let catalog, catalogTask, catalogExpires = 0;
+function invalidateCatalog(){
+  catalog = null;
+  catalogTask = null;
+}
+// A different tab may edit the same IndexedDB. Never forward lyrics over
+// the channel. The short expiry also covers older clients without a sender.
+let catalogChannel;
+if (typeof window !== 'undefined' && typeof window.BroadcastChannel === 'function') {
+  try {
+    catalogChannel = new window.BroadcastChannel('jls-catalog-v1');
+    catalogChannel.onmessage = () => {
+      invalidateCatalog();
+      bus.emit('study:dirty');
+    };
+  } catch { /* private browsing */ }
+}
+bus.on('catalog:write',({id,song})=>{
+  catalogChannel?.postMessage(id);
+  catalogTask=null;
+  if(!catalog) return;
+  if(song) catalog.set(id,songSummary(song));
+  else catalog.delete(id);
+});
+
+async function readCatalog(){
+  // First open must run on the page so the guest seed can read localStorage.
+  await openDB();
+  if(typeof Worker!=='undefined'){
+    let worker;
+    try{
+      worker=new Worker(new URL('./catalog-worker.js',import.meta.url),{type:'module'});
+      return await new Promise((resolve,reject)=>{
+        worker.onmessage=({data})=>data.error?reject(new Error(data.error)):resolve(data.rows);
+        worker.onerror=worker.onmessageerror=reject;
+        worker.postMessage(null);
+      });
+    }catch{}finally{worker?.terminate();}
+  }
+  return (await idbGetAll('songs')).map(songSummary);
+}
+
+async function catalogRows(){
+  if (catalog && performance.now() >= catalogExpires) invalidateCatalog();
+  while(!catalog){
+    const task=catalogTask ??= readCatalog();
+    try{
+      const rows=await task;
+      if(task===catalogTask){
+        catalog=new Map(rows.map(s=>[s.id,s]));
+        catalogExpires=performance.now()+4000;
+      }
+    }finally{ if(task===catalogTask) catalogTask=null; }
+  }
+  return Array.from(catalog.values(),s=>({...s}));
+}
 async function songs() {
-  const rows = await idbGetAll('songs');
-  const out = rows.map((s) => ({
-    id: s.id,
-    title: s.title,
-    artist: s.artist,
-    album: s.album,
-    duration: s.duration,
-    source: s.source,
-    sourceId: s.sourceId,
-    lyricSource: s.lyricSource,
-    hasAudio: !!s.audio,
-    audioSize: s.audio?.size || 0,
-    timeline: s.timeline,
-    lang: s.lang || detectLyricLang(s.lines) || null, // 旧歌未存语种时按内容识别展示（打开时写回）
-    lineCount: (s.lines || []).length,
-    editedCount: (s.lines || []).filter((l) => l.wordsEdited || l.romaji != null).length,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-    lastOpenedAt: s.lastOpenedAt,
-  }));
-  return sortSongsByOrder(out, readSettings().songOrder);
+  return sortSongsByOrder(await catalogRows(), readSettings().songOrder);
+}
+async function cloudCatalog(){
+  return (await catalogRows()).filter(s=>!isStudy(s.id));
 }
 
 /** 保存曲库手动排序（存进设置，随云同步传播），返回排序后的列表。 */
 async function setOrder(ids) {
-  const known = new Set((await idbGetAll('songs')).map((s) => s.id));
+  const known = new Set((await catalogRows()).map((s) => s.id));
   const order = (ids || []).filter((id) => known.has(id));
   await saveSettings({ songOrder: order });
   return songs();
@@ -629,6 +670,7 @@ async function deleteSongData(id) {
     t.onerror = () => reject(t.error || new Error('IndexedDB 写入失败'));
     t.onabort = () => reject(t.error || new Error('IndexedDB 事务中止'));
   });
+  bus.emit('catalog:write',{id});
   revokeAudioUrl(id);
   return { ok: true };
 }
@@ -638,6 +680,7 @@ async function deleteSong(id) {
   if (!s) throw new Error(`未找到：${id}`);
   const out = await deleteSongData(id);
   if (!isStudy(id)) bus.emit('local:dirty', { type: 'song-delete', id });
+  else bus.emit('study:dirty');
   return out;
 }
 
@@ -1113,6 +1156,7 @@ export const api = {
 
   // 云同步底层（cloud.js 使用；不触发 local:dirty）
   rawSongs,
+  cloudCatalog,
   rawSong,
   putSongRaw,
   putAudioRaw,

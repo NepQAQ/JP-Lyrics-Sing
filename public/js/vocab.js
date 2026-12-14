@@ -7,7 +7,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { toHiragana, toKatakana } from './kana.js';
 import { wordFuriganaHTML, hiraReadHTML, kataReadText } from './word-card.js';
-import { baseFormOf, ensureTokenizer, isReady } from './analyzer.js';
+import { dictionaryForms } from './analyzer.js';
 import { mountWordRows, releaseWordRows } from './vocab-window.js';
 import { speak } from './tts.js';
 import { highlightForm, jumpToLine } from './line-jump.js';
@@ -22,11 +22,7 @@ const baseForms = new Map();
 const kanaSort = new Intl.Collator('ja');
 
 function supplyBase(e) {
-  if (!isReady() || e.base) return;
-  if (!baseForms.has(e.t)) {
-    if (baseForms.size >= 20000) baseForms.delete(baseForms.keys().next().value);
-    baseForms.set(e.t, baseFormOf(e.t));
-  }
+  if (e.base) return;
   const b = baseForms.get(e.t);
   if (b) Object.assign(e, b);
 }
@@ -85,17 +81,19 @@ async function loadVocab() {
   renderVocab(); // 先显示已有词条，词典下载不会挡住列表
   // 首屏优先。没有进入视口的词也分批补原形，供搜索、翻译与导出使用。
   try {
-    await ensureTokenizer();
-    if (loadId !== vs.loadId) return;
-    for (const row of $('#vb-list').querySelectorAll('.vb-row')) row.refreshBase?.();
-    let start = performance.now();
-    for (const e of vs.entries) {
-      supplyBase(e);
-      if (performance.now() - start >= 5) {
-        await new Promise(resolve => setTimeout(resolve, 8));
-        if (signal.aborted) return;
-        start = performance.now();
+    for (let i=0;i<vs.entries.length;i+=96) {
+      const batch=vs.entries.slice(i,i+96);
+      const missing=batch.filter(e=>!e.base && !baseForms.has(e.t)).map(e=>e.t);
+      if(missing.length){
+        const forms=await dictionaryForms(missing);
+        if(signal.aborted || loadId!==vs.loadId) return;
+        missing.forEach((word,index)=>{
+          if(baseForms.size>=20000) baseForms.delete(baseForms.keys().next().value);
+          baseForms.set(word,forms[index]);
+        });
       }
+      batch.forEach(supplyBase);
+      for(const row of $('#vb-list').querySelectorAll('.vb-row')) row.refreshBase?.();
     }
   } catch {}
   if (loadId !== vs.loadId) return;
@@ -242,11 +240,10 @@ function entryRow(e) {
     songs,
   ];
   row.append(...parts.filter(Boolean));
-  if (!isReady()) {
+  if (!e.base) {
     row.refreshBase = () => {
-      if (e.base) return;
-      supplyBase(e);
       if (!e.base) return;
+      delete row.refreshBase;
       let extra = row.querySelector('.vb-extra');
       if (!extra) {
         extra = h('div', {class:'vb-extra muted small', lang:'ja'});

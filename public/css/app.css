@@ -262,7 +262,8 @@ body.lang-ko.hide-ko-ro .ro, body.lang-ko.hide-ko-ro .w-ro { display: none; }
 .tool.active { color: var(--accent); background: var(--accent-soft); }
 .tool svg { width: 16px; height: 16px; }
 /* 单词 */
-.w { border-radius: 6px; transition: background .12s, box-shadow .12s; }
+/* 仅过渡底色和阴影，切词时高亮线直接出现在底部。 */
+.w { border-radius: 6px; transition: background-color .12s, box-shadow .12s; }
 .jp .w:not(.w-p) { padding: 0 .1em; margin: 0 .04em; }
 body[data-word-style="none"] .jp .w:not(.w-p) { padding: 0; margin: 0; }
 /* 混排时整句共享注音空间。正文靠下对齐，不给英文插入空 rt 或额外字符。 */

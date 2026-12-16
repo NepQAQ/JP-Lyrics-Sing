@@ -498,6 +498,18 @@ try {
     syncHighlight();
   });
   assert.equal(await phone.locator('.line.active .jp .kc.sung').count(),1);
+  await phone.emulateMedia({reducedMotion:'no-preference'});
+  const underline = await phone.evaluate(async()=>{
+    const {player,syncHighlight}=await import('/js/player.js');
+    const next = document.querySelector('.line.active .jp .w:not(.singing)');
+    next.getBoundingClientRect();
+    player.timerBase=4.4;
+    syncHighlight();
+    const css = getComputedStyle(next);
+    return [next.classList.contains('singing'),css.backgroundImage!=='none',css.backgroundPositionY,
+      next.getAnimations().some(a=>a.transitionProperty?.startsWith('background-position'))];
+  });
+  assert.deepEqual(underline,[true,true,'100%',false],'切词首帧底线应直接贴底，不从上方滑入');
   await phone.evaluate(async()=>{
     const {state}=await import('/js/state.js');
     const {updateSongHeader}=await import('/js/song.js');

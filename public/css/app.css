@@ -249,6 +249,12 @@ body.lang-ko { --fs-jp-cur: var(--fs-ko-jp, 1); --fs-ro-cur: var(--fs-ko-ro, 1);
 body.hide-furigana .jp rt { display: none; }
 .ro { font-size: calc(14px * var(--font-scale) * var(--fs-ro-cur, 1)); color: var(--text-2); line-height: 1.9; letter-spacing: .01em; }
 .ro.empty { display: none; }
+/* 间隔只影响排版，KTV 高亮和复制仍然使用原有字符。 */
+.ro-beat { --ro-gap: .45em; }
+.ro-hold { --ro-gap: .85em; }
+.ro-rest { --ro-gap: 1.3em; }
+.ro .ro-phrase { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
+.ro .ro-gap { word-spacing: var(--ro-gap); }
 body.hide-romaji:not(.lang-en):not(.lang-ko) .ro, body.hide-romaji:not(.lang-en):not(.lang-ko) .w-ro { display: none; }
 body.lang-en.hide-en-ipa .ro, body.lang-en.hide-en-ipa .w-ro { display: none; }
 body.lang-ko.hide-ko-ro .ro, body.lang-ko.hide-ko-ro .w-ro { display: none; }
@@ -385,6 +391,9 @@ body.layout-inline .jp .w {
   position: relative; /* 逐词对照布局：连音弧的绝对定位锚点（对布局无影响） */
 }
 body.layout-inline .jp .w-p { padding: .05em 0; }
+body.layout-inline:not(.hide-romaji) .jp .w:is(.ro-beat,.ro-hold,.ro-rest) {
+  margin-inline-end: calc(.08em + .46 * var(--ro-gap));
+}
 /* 英韩模式的非目标语片段包含中文。KTV 把每个字包成 .kc 后仍须按行排版。 */
 body.layout-inline:is(.lang-en,.lang-ko) .jp .w-p,
 body:is(.lang-en,.lang-ko) .jp .w-han {

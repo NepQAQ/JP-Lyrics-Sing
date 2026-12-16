@@ -7,6 +7,7 @@ import { getWords, isEnglish, isKorean, isWordMarks, readingLineField } from './
 import { getReadingMarks, readingLettersHTML, lettersHTML, ARC_HTML } from './romarks.js';
 import { lookupIPA, getCMUDict } from './ipa.js';
 import { romanizeWord } from './korean.js';
+import { gapHTML, romajiGaps, sourceRhythmHTML } from './romaji-rhythm.js';
 
 export const ICONS = {
   play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
@@ -140,6 +141,7 @@ export function jpHTML(line, { inline = false } = {}) {
   let color = 0;
   // 逐词对照模式下读音行标记渲染进 .w-ro（罗马音字母划掉）与 .w 内（连音弧）
   const roMarks = inline ? getReadingMarks(line) : null;
+  const gaps = inline ? romajiGaps(line, roMarks) : null;
   return line.words.map((w, i) => {
     const ci = w.p ? 0 : color++;
     const note = w.m?.note ? ` data-note="${escapeHTML(w.m.note)}"` : '';
@@ -158,7 +160,8 @@ export function jpHTML(line, { inline = false } = {}) {
       ? `${readingLettersHTML(w.r || '', slash)}${tone}`
       : `${escapeHTML(w.r || '')}${tone}`);
     const arc = rm?.link ? ARC_HTML : '';
-    return `<span class="${wordClasses(w, ci)}" data-wi="${i}"${note}${title}>`
+    const rhythm = gaps?.has(i) ? ' ro-' + gaps.get(i).level : '';
+    return `<span class="${wordClasses(w, ci)}${rhythm}" data-wi="${i}"${note}${title}>`
       + `<span class="w-jp">${ruby}</span><span class="w-ro">${ro}</span>${arc}</span>`;
   }).join('');
 }
@@ -168,10 +171,11 @@ export function romajiHTML(line) {
   if (isWordMarks()) return englishIpaHTML(line);
   if (line.romaji) return `<span class="ro-override">${escapeHTML(line.romaji)}</span>`;
   if (usesSourceRomaji(line)) {
-    return `<span class="ro-override">${escapeHTML(lineRomaji(line))}</span>`;
+    return `<span class="ro-override">${sourceRhythmHTML(line, lineRomaji(line))}</span>`;
   }
   if (!Array.isArray(line.words)) return '';
   const marks = getReadingMarks(line);
+  const gaps = romajiGaps(line, marks);
   let color = 0;
   const parts = [];
   line.words.forEach((w, i) => {
@@ -179,7 +183,7 @@ export function romajiHTML(line) {
     const ci = color++;
     if (!w.r) return;
     parts.push(romajiWordHTML(w, i, ci, marks[i]));
-    parts.push(w.m?.brk ? ' <span class="ro-brk">/</span> ' : (w.m?.link ? '<span class="ro-link">‿</span>' : ' '));
+    parts.push(w.m?.brk ? ' <span class="ro-brk">/</span> ' : (w.m?.link ? '<span class="ro-link">‿</span>' : gapHTML(gaps.get(i))));
   });
   return parts.join('').trim();
 }

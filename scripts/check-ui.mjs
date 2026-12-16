@@ -534,6 +534,19 @@ try {
         syncHighlight();
         return line._el.querySelector('.jp');
       }
+      const timed = {
+        text:'光の中へ', time:0, roma:'hi ka ri no na ka e',
+        words:[{t:'光の',k:'ひかりの',r:'hikari no'},{t:'中へ',k:'なかへ',r:'naka e'}],
+        wordTiming:[{text:'光の',starttime:0,endtime:700},{text:'中へ',starttime:1000,endtime:1800}]
+      };
+      show(timed,{songLang:'ja',layout:'stack'});
+      player.timerBase=.8;
+      syncHighlight();
+      const ro=timed._el.querySelector('.ro');
+      const gap=ro.querySelector('.ro-rest');
+      if (!gap || gap.getBoundingClientRect().width<=parseFloat(getComputedStyle(ro).fontSize)
+          || ro.textContent!==timed.roma || ro.querySelectorAll('.ro-phrase .kc.sung').length!=='hi ka ri no'.length
+          || ro.scrollWidth>ro.clientWidth+1) issues.push('罗马音休止间距或分组高亮不正确');
       for (const layout of ['stack','inline']) {
         for (const wordStyle of ['box','tint']) for (const fontKa of [1,1.8]) {
           const jp = show({time:0,text:'踊りzodiac',words:[{t:'踊り',k:'おどり',r:'odori'},{t:'zodiac'}]},

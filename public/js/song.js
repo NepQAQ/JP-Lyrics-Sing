@@ -433,11 +433,12 @@ async function loadWordTiming(song, job) {
     const saved = changed.get(p.ln.id);
     if (!saved || p.ln.text !== saved.text || p.ln.time !== saved.time) continue;
     p.ln.wordTiming = saved.wordTiming;
-    if (!p.ln.zh && saved.zh) { p.ln.zh = saved.zh; renderLineContent(p.ln); }
+    if (!p.ln.zh && saved.zh) p.ln.zh = saved.zh;
     if (!p.ln.roma && saved.roma && !p.ln.wordsEdited) {
       Object.assign(p.ln, { roma: saved.roma, words: null, romaVer: 0 });
       reanalyze = true;
     }
+    renderLineContent(p.ln);
   }
   if (reanalyze) analyzeSong();
   const coarse = lines.filter(l => isCoarseTiming(l.wordTiming)).length;
@@ -462,7 +463,7 @@ export async function clearWordTiming() {
   const lines = song.lines.filter(l => l.wordTiming?.length);
   if (!lines.length) { toast('当前歌曲没有逐字时间轴'); return; }
   await api.patchLines(song.id, lines.map(l => ({ id: l.id, wordTiming: null })), { record: false });
-  lines.forEach(l => { l.wordTiming = null; });
+  lines.forEach(l => { l.wordTiming = null; renderLineContent(l); });
   song.syncInfo = { status: 'cleared', at: Date.now() / 1000 };
   await api.patchSong(song.id, { syncInfo: song.syncInfo }).catch(() => {});
   updateSongHeader();

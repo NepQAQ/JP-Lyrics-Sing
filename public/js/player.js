@@ -4,6 +4,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { renderLineContent } from './render.js';
 import { isWordMarks } from './english.js';
+import { readingPosition } from './romaji-rhythm.js';
 import { lineStart, segmentRange, rangeForLines, karaokeProgress, weightedChars, findActiveLineIdx, LINE_PREROLL } from './timing.js';
 import { selection } from './selection.js';
 
@@ -304,7 +305,12 @@ function buildKaraoke(container, skipSelector) {
   let n;
   while ((n = walker.nextNode())) nodes.push(n);
   const chars = [];
+  const stops = [];
   for (const tn of nodes) {
+    const progress = Number(tn.parentElement.dataset.roProgress);
+    if (progress > 0 && progress < 1 && progress > (stops.at(-1)?.progress || 0)) {
+      stops.push({ progress, end: chars.length, next: chars.length + tn.nodeValue.length });
+    }
     const frag = document.createDocumentFragment();
     for (const ch of tn.nodeValue) {
       const span = document.createElement('span');
@@ -315,7 +321,7 @@ function buildKaraoke(container, skipSelector) {
     }
     tn.parentNode.replaceChild(frag, tn);
   }
-  container._karaoke = { chars, sung: 0 };
+  container._karaoke = { chars, stops, sung: 0 };
   return container._karaoke;
 }
 
@@ -348,7 +354,7 @@ function updateKaraoke(line, t) {
   const ro = line._el.querySelector('.ro');
   if (ro && ro.textContent.trim()) {
     const kr = buildKaraoke(ro, '.ro-brk, .ro-link, .liaison-arc');
-    applySung(kr, p * kr.chars.length);
+    applySung(kr, readingPosition(p, kr.chars.length, kr.stops));
   }
 }
 

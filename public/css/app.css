@@ -265,18 +265,20 @@ body.lang-ko.hide-ko-ro .ro, body.lang-ko.hide-ko-ro .w-ro { display: none; }
 .w { border-radius: 6px; transition: background .12s, box-shadow .12s; }
 .jp .w:not(.w-p) { padding: 0 .1em; margin: 0 .04em; }
 body[data-word-style="none"] .jp .w:not(.w-p) { padding: 0; margin: 0; }
-/* A ruby annotation takes part in the word box's height, including its top edge. */
+/* 混排时整句共享注音空间。正文靠下对齐，不给英文插入空 rt 或额外字符。 */
 body:not(.hide-furigana):is([data-word-style="box"],[data-word-style="tint"])
-  .jp .w:has(ruby):not(.ws-long-only .line:not(.long) .w) {
-  padding-block: max(4px, .22em * var(--fs-ka-cur, 1)) .08em;
+  .jp:has(ruby) .w:not(.w-p):not(.ws-long-only .line:not(.long) .w) {
+  display: inline-grid;
+  grid-template-rows: minmax(calc(1.4em + .5em * var(--fs-ka-cur, 1)), auto);
+  place-items: end center;
+  max-inline-size: 100%;
+  line-height: 1.4;
+  padding-block: max(2px, .11em * var(--fs-ka-cur, 1)) .08em;
   padding-inline: max(3px, .16em);
 }
 body:not(.layout-inline,.hide-furigana):is([data-word-style="box"],[data-word-style="tint"])
-  .jp .w:has(ruby):not(.ws-long-only .line:not(.long) .w) {
-  display: inline-grid;
-  max-inline-size: 100%;
+  .jp:has(ruby) .w:not(.w-p):not(.ws-long-only .line:not(.long) .w) {
   margin-block: .04em;
-  line-height: 1.4;
 }
 body[data-word-style="box"] .jp .w:not(.w-p) { box-shadow: inset 0 0 0 1px var(--word-border); }
 body[data-word-style="tint"] .jp .w.c0 { background: var(--t0); }
@@ -382,12 +384,26 @@ body.layout-inline .jp .w {
   position: relative; /* 逐词对照布局：连音弧的绝对定位锚点（对布局无影响） */
 }
 body.layout-inline .jp .w-p { padding: .05em 0; }
+/* 英韩模式的非目标语片段包含中文。KTV 把每个字包成 .kc 后仍须按行排版。 */
+body.layout-inline:is(.lang-en,.lang-ko) .jp .w-p,
+body:is(.lang-en,.lang-ko) .jp .w-han {
+  display: inline-block;
+  max-inline-size: 100%;
+}
 body.layout-inline .w-ro { font-family: var(--font); font-size: calc(.46em * var(--fs-ro-cur, 1)); color: var(--text-2); letter-spacing: 0; line-height: 1.4; white-space: nowrap; }
 body.layout-inline .jp ruby { ruby-position: over; }
+body.layout-inline:not(.hide-furigana) .jp:has(ruby) .w-ro:empty { min-block-size: 1lh; }
 
 /* KTV 进度 */
 .kc { transition: color .08s linear; }
+.line.whole-line .kc { transition: none; }
 .line.active .kc.sung { color: var(--sung); }
+.mode-sing .line.active .jp .w.singing {
+  background-image: linear-gradient(var(--sung), var(--sung));
+  background-size: 100% max(2px, .07em);
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
 .line.active .ro .kc.sung { color: var(--sung); }
 
 /* 编辑模式 */

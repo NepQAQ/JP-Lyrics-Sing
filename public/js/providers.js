@@ -5,7 +5,7 @@ import { sleep } from './util.js';
 
 // =============================================================== 在线歌词源
 // 网易云 / Marumaru 走本仓库的 Cloudflare Worker 代理（浏览器直连会被 CORS 拦截）；
-// LRCLIB / PetitLyrics / MyMemory 均允许跨域，浏览器直连。
+// LRCLIB / AMLL / PetitLyrics / MyMemory 均允许跨域，浏览器直连。
 // 本地开发 / GitHub Pages 下自动回落到独立部署的 Worker；可用 localStorage 键
 // jplrc-proxy-base 覆盖（如本地 wrangler dev 的 http://127.0.0.1:8787），
 // jplrc-proxy-off=1 可临时关闭网易云源。
@@ -347,6 +347,17 @@ async function marumaruLyric(url) {
   return data;
 }
 
+// AMLL TTML DB 按网易云 ID 发布的逐词歌词。只发数字 ID，不上传本地歌词和音频。
+async function amllYrc(id) {
+  if (!/^\d+$/.test(String(id))) return '';
+  const response = await fetch('https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/' + id + '.yrc', {
+    signal: AbortSignal.timeout(7000), referrerPolicy: 'no-referrer',
+  });
+  if (response.status === 404) return '';
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.text();
+}
+
 // =============================================================== PetitLyrics 逐字时间轴
 function base64ToUtf8(b64) {
   const bin = atob(String(b64 || '').trim());
@@ -384,6 +395,7 @@ function parsePetitXml(xml) {
 }
 
 async function petit(title, artist = '') {
+  let lastError;
   const cleanArtist = String(artist || '').split(/[,/&]| feat\.? /i)[0].trim();
   const keys = [...new Set([cleanArtist, ''])]; // 先带歌手名查，查不到再去掉
   for (const key of keys) {
@@ -401,12 +413,13 @@ async function petit(title, artist = '') {
         body: form,
         signal: ctrl.signal,
       });
-      if (r.status >= 400) continue;
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       const lines = parsePetitXml(await r.text());
       if (lines.length) return { lines };
-    } catch { /* 尝试去掉歌手名再查 */ }
+    } catch (e) { lastError = e; }
     finally { clearTimeout(timer); }
   }
+  if (lastError) throw lastError;
   return { lines: [] };
 }
 
@@ -449,6 +462,7 @@ export async function searchAlbum(query) {
 }
 
 export const online = {
+    amllYrc,
     neteaseSearch,
     neteaseLyric,
     neteaseSongPayload,

@@ -128,7 +128,7 @@
   </div>
   <div class="set-group">
     <div class="set-label">同步与单句播放</div>
-    <label class="chk" title="打开没有逐字时间轴的歌曲时，自动从网易云 yrc / PetitLyrics 获取逐字时间"><input type="checkbox" data-set="autoWordTiming" /> 自动获取逐字时间轴</label>
+    <label class="chk" title="为已同步到行的歌词，从网易云、AMLL 和 PetitLyrics 补充逐字时间。AMLL 仅按网易云歌曲 ID 查询。"><input type="checkbox" data-set="autoWordTiming" /> 自动获取逐字时间轴</label>
     <label class="chk" title="没有逐字时间轴时，按假名音拍数估算这一句实际唱完的时间，而不是一直算到下一句开始"><input type="checkbox" data-set="estimateSungEnd" /> 按音拍估算句尾</label>
     <label class="chk">单句提前开始 <input type="number" class="num" min="0" max="1.5" step="0.05" data-set="segLead" /> 秒</label>
     <label class="chk">在下一句前提前结束 <input type="number" class="num" min="0" max="1.5" step="0.05" data-set="segTrim" /> 秒</label>
@@ -250,6 +250,10 @@
         <button type="button" data-view="read"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>阅读</button>
       </div>
       <span id="song-timeline" class="tl-badge"></span>
+      <label id="estimate-word-option" class="chk" hidden title="没有精确逐字时间的行默认整行亮起。勾选后按句内进度逐词高亮。">
+        <input type="checkbox" data-set="estimateWordHighlight" aria-label="估算逐词高亮" />
+        <span><span class="estimate-prefix">逐词</span>估算</span>
+      </label>
       <div class="tools-group">
               <button id="btn-multi" class="icon-btn" type="button" title="多行选择（M）" aria-pressed="false" aria-label="多行选择">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="5" rx="1.5"/><rect x="3.5" y="15" width="17" height="5" rx="1.5"/><path d="M7 11.5h10"/></svg>
@@ -543,7 +547,7 @@
       </div>
       <div id="imp-filelist" class="imp-filelist"></div>
       <div id="imp-summary" class="imp-summary small"></div>
-      <div class="muted small">支持 mp3 / m4a / flac / ogg / wav / ncm 与 .lrc / .txt。NCM 在本机浏览器里还原；文件保存在本机浏览器（IndexedDB），下次打开无需重复上传。</div>
+      <div class="muted small">支持 mp3 / m4a / flac / ogg / wav / ncm 与 .lrc / .yrc / .txt。增强 LRC 和 YRC 可保留逐词时间。NCM 在浏览器里还原，文件保存在本机浏览器（IndexedDB），下次打开无需重复上传。</div>
     </div>
     <div id="imp-single" class="imp-single">
       <div class="form-grid">
@@ -723,7 +727,7 @@
   <div class="dlg-head"><h3 id="ft-h">全文编辑歌词</h3><button class="icon-btn" type="button" onclick="this.closest('dialog').close()" aria-label="关闭">×</button></div>
   <div class="dlg-body">
     <div class="form-row">
-      <label class="btn small"><input id="ft-file" type="file" accept=".lrc,.txt" hidden />从文件载入</label>
+      <label class="btn small"><input id="ft-file" type="file" accept=".lrc,.yrc,.txt" hidden />从文件载入</label>
       <button id="ft-filter" class="btn small" type="button">过滤制作信息</button>
       <span class="muted small">每行 <code>[分:秒.百分秒]歌词</code>；没有时间标签则按纯文本处理（可再「打轴」）。同一时间戳的第二行（非日语）会作为中文翻译。</span>
     </div>

@@ -3,11 +3,12 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { applyDisplayClasses, rerenderAllLines } from './render.js';
 import { analyzeSong } from './song.js';
-import { centerLine } from './player.js';
+import { centerLine, syncHighlight } from './player.js';
 
 // ---------------------------------------------------------------- 设置
 // localStorage 是同步写入，只合并同一事件循环中的设置。离开页面时不留防抖队列。
 let pending = null;
+const settingInputs = () => $$('#settings [data-set], #estimate-word-option [data-set]');
 function queueSettings(patch) {
   if (pending) { Object.assign(pending, patch); return; }
   pending = { ...patch };
@@ -23,6 +24,7 @@ function patchSettings(patch, { rerender = false } = {}) {
   applyDisplayClasses();
   syncSettingsUI();
   if (rerender) { rerenderAllLines(); syncSelection(); }
+  if (rerender || 'estimateWordHighlight' in patch) syncHighlight();
 }
 bus.on('settings:patch', (p) => patchSettings(p));
 // 打开歌曲时语种随歌曲恢复（song.js）：只同步 UI（单选钮），不改全局设置
@@ -30,7 +32,7 @@ bus.on('lang:changed', ({ fromSong }) => { if (fromSong) syncSettingsUI(); });
 
 export function syncSettingsUI() {
   const s = state.settings;
-  $$('#settings [data-set]').forEach(el => {
+  settingInputs().forEach(el => {
     const key = el.dataset.set;
     if (el.type === 'checkbox') el.checked = !!s[key];
     else if (el.type === 'radio') el.checked = String(s[key]) === el.value;
@@ -58,7 +60,7 @@ export function initSettingsUI(onRender) {
     };
   }
   const RERENDER = new Set(['layout', 'kanaScript', 'longLineChars', 'songLang', 'romajiOnKana']);
-  $$('#settings [data-set]').forEach(el => {
+  settingInputs().forEach(el => {
     el.addEventListener('change', () => {
       const key = el.dataset.set;
       let val;
@@ -98,7 +100,10 @@ export function initSettingsUI(onRender) {
   });
   for (const btn of $$('[data-view]')) btn.onclick = () => {
     patchSettings({viewMode:btn.dataset.view});
-    if (btn.dataset.view === 'sing') centerLine(state.song?.lines?.[state.activeIdx]?._el, 'instant');
+    if (btn.dataset.view === 'sing') {
+      syncHighlight();
+      centerLine(state.song?.lines?.[state.activeIdx]?._el, 'instant');
+    }
   };
   $('#btn-theme').addEventListener('click', (e) => { e.stopPropagation(); syncThemeMenu(); togglePopover('#theme-menu', '#btn-theme'); });
   $$('#theme-menu .theme-opt').forEach(btn => btn.addEventListener('click', () => {

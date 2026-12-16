@@ -6,6 +6,7 @@
 import { songSummary } from './catalog.js';
 import { cleanLine } from './state.js';
 import { retimeLines } from './timing.js';
+import { parseWordYrc } from './word-timing.js';
 import { downloadText, bus } from './util.js';
 import { collectWords } from './vocab-data.js';
 import { makeAnalysisCache, canFillMeaning } from './ai-word-core.js';
@@ -53,6 +54,7 @@ const DEFAULT_SETTINGS = {
   fontZh: 1.0,             // 中文翻译（各语种共用）
   // 同步 / 单句播放
   estimateSungEnd: true,    // 无逐字时间轴时按假名音拍估算句尾
+  estimateWordHighlight: false, // 无精确逐字时间时默认整行点亮
   segLead: 0.15,            // 单句播放提前开始（秒）
   segTrim: 0.2,             // 单句播放在下一句开始前提前结束（秒）
   autoWordTiming: true,     // 打开没有逐字时间轴的歌曲时自动获取
@@ -175,6 +177,25 @@ function makeLine(time, text, extra) {
   return line;
 }
 
+// 增强 LRC 在句内用 <mm:ss.xx> 标出词的开始或上一词的结束。
+function enhancedLine(content, start, offsetMs) {
+  const markers = [...content.matchAll(/<(\d{1,3}):([0-5]?\d)(?:[.:](\d{1,3}))?>/g)];
+  if (!markers.length) return null;
+  let pos = 0, time = Math.round(start * 1000);
+  const words = [];
+  for (const m of markers) {
+    const next = Math.max(0, (+m[1] * 60 + +m[2]) * 1000 + +(m[3] || '').padEnd(3, '0') - offsetMs);
+    if (next < time) return null;
+    const text = content.slice(pos, m.index);
+    if (text) words.push({ text, starttime: time, endtime: next });
+    time = next;
+    pos = m.index + m[0].length;
+  }
+  if (pos < content.length) words.push({ text: content.slice(pos), starttime: time, endtime: null });
+  const text = words.map(w => w.text).join('');
+  return text.trim() ? { text, wordTiming: words } : null;
+}
+
 export function parseLrc(text) {
   const meta = {};
   const rawLines = String(text || '').replace(/\uFEFF/g, '').split(/\r\n|\n|\r/);
@@ -211,11 +232,19 @@ export function parseLrc(text) {
     boundaries.push(...stamps);
     if (!stamps.length || !content) continue;
     for (const t of stamps) {
-      out.push({ time: Math.max(0, t - offsetMs / 1000), text: content });
+      const time = Math.max(0, t - offsetMs / 1000);
+      const enhanced = stamps.length === 1 && content.includes('<') && enhancedLine(content, time, offsetMs);
+      out.push({ time, ...(enhanced || { text: content }) });
     }
   }
 
   if (!hasTags) {
+    const yrc = parseWordYrc(rawLines.join('\n'));
+    if (yrc.length) {
+      const lines = yrc.map(l => makeLine(l.time, l.text, l));
+      recomputeEnds(lines);
+      return { lines, meta, timeline: 'synced' };
+    }
     // 纯文本歌词：每行 4 秒的估算时间轴
     const plain = rawLines.filter((ln) => ln.trim() && !META_RE.test(ln.trim())).map((ln) => ln.trim());
     const lines = plain.map((t, i) => makeLine(i * 4, t));
@@ -244,6 +273,11 @@ export function parseLrc(text) {
   for (const item of merged) {
     const ln = makeLine(item.time, item.text, { zh: item.zh || '' });
     ln.end = uniq.find((b) => b > ln.time + 1e-6) ?? null;
+    if (item.wordTiming?.length > 1) {
+      const last = item.wordTiming.at(-1);
+      if (last.endtime == null) last.endtime = Math.max(last.starttime, Math.round(ln.end * 1000));
+      ln.wordTiming = item.wordTiming;
+    }
     lines.push(ln);
   }
   return { lines, meta, timeline: 'synced' };
@@ -861,9 +895,14 @@ async function patchLines(id, patches, opts = {}) {
       if (!ln) continue;
       if (opts.guard === 'analysis' && (ln.wordsEdited || ln.text !== patch.expectedText)) continue;
       if (opts.guard === 'translation' && (ln.zh || ln.text !== patch.expectedText)) continue;
+      if (opts.guard === 'timing' && (ln.wordTiming?.length || ln.text !== patch.expectedText || ln.time !== patch.expectedTime)) continue;
       const before = deepClone(ln);
       for (const [k, v] of Object.entries(patch)) {
         if (!LINE_FIELDS.has(k)) continue;
+        if (opts.guard === 'timing') {
+          if (k === 'zh' && ln.zh) continue;
+          if (['roma','words','romaVer'].includes(k) && (before.wordsEdited || before.romaji || before.roMarks || before.roma)) continue;
+        }
         ln[k] = v;
         if (k === 'time') timeChanged = true;
       }

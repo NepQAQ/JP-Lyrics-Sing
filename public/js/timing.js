@@ -122,11 +122,12 @@ function simpleWeight(ch) {
 const repaired = new WeakMap(); // line -> {src, next, spm, wt}
 
 /** 本句用于计算的逐字时间（真实逐字数据原样返回；粗粒度数据按音拍修复） */
-export function effectiveTiming(lines, idx) {
+export function effectiveTiming(lines, idx, allowEstimate = true) {
   const line = lines[idx];
   const wt = line?.wordTiming;
   if (!wt?.length) return null;
   if (!isCoarseTiming(wt)) return wt;
+  if (!allowEstimate) return null;
   const nxt = nextStart(lines, idx);
   const spm = secPerMora();
   const hit = repaired.get(line);
@@ -252,24 +253,31 @@ export function rangeForLines(lines, firstIdx, lastIdx) {
 /** 句内 KTV 进度 {p: 0~1, weighted}：weighted=true 表示 p 是按音拍的进度，需经 weightedChars 映射到字符 */
 export function karaokeProgress(lines, idx, t) {
   const line = lines[idx];
-  const wt = effectiveTiming(lines, idx);
+  // 分段时间也需要插值。关闭估算时直接填满，不计算句尾或段内进度。
+  const estimate = !!state.settings.estimateWordHighlight;
+  const wt = effectiveTiming(lines, idx, estimate);
+  if (!wt && !estimate) {
+    return { p: 1, weighted: false, active: false, wholeLine: true };
+  }
   if (wt?.length) {
     const ms = t * 1000;
-    const total = wt.reduce((s, w) => s + w.text.length, 0) || 1;
+    const total = wt.reduce((s, w) => s + [...w.text].length, 0) || 1;
     let done = 0;
+    let active = false;
     for (const w of wt) {
-      if (ms >= w.endtime) done += w.text.length;
+      if (ms >= w.endtime) done += [...w.text].length;
       else if (ms >= w.starttime) {
+        active = true;
         const d = w.endtime - w.starttime;
-        done += w.text.length * (d > 0 ? (ms - w.starttime) / d : 1);
+        done += [...w.text].length * (d > 0 ? (ms - w.starttime) / d : 1);
         break;
       } else break;
     }
-    return { p: Math.min(1, done / total), weighted: false };
+    return { p: Math.min(1, done / total), weighted: false, active };
   }
   const start = lineStart(line);
   const end = sungEnd(lines, idx);
-  return { p: Math.min(1, Math.max(0, (t - start) / Math.max(0.1, end - start))), weighted: true };
+  return { p: Math.min(1, Math.max(0, (t - start) / Math.max(0.1, end - start))), weighted: true, active: t >= start && t < end };
 }
 
 /** 把「按音拍的进度」映射为已唱字符数（汉字 1 字多拍、小写假名 0 拍） */

@@ -1,6 +1,6 @@
 import { isStudy } from './studies.js';
 import { bindCover } from './covers.js';
-// 歌曲生命周期：打开 / 重新加载 / 后台分词分析并回写 / 联网补充（Marumaru 注音、网易云 yrc / PetitLyrics 逐字时间轴、机器翻译）
+// 歌曲生命周期：打开 / 重新加载 / 后台分词分析并回写 / 联网补充注音、逐字时间轴和翻译
 import { $, toast, bus, setStatus, sleep, normText } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
@@ -8,6 +8,8 @@ import { renderSong, renderLineContent, rerenderAllLines, applyDisplayClasses } 
 import { analyzeText, ensureTokenizer, wordsMatchText, hasUnreadWords, hasUnreadDigits, fallbackWords, parseRubyHTML, normRubyText, alignRubyToText, alignRubyByContext } from './analyzer.js';
 import { ROMA_VER } from './source-roma.js';
 import { loadSongAudio, tapSync, finishTapSync, lyricTime, seekLyric, syncHighlight } from './player.js';
+import { findWordTiming, shouldAutoFetch, TIMING_VERSION } from './word-timing.js';
+export { matchTiming } from './word-timing.js';
 import { isCoarseTiming } from './timing.js';
 import { isEnglish, isWordMarks } from './english.js';
 import { loadCMUDict } from './ipa.js';
@@ -94,12 +96,9 @@ export async function openSong(id, { keepPosition = false } = {}) {
   return song;
 }
 
-/** 同步时间轴的歌曲第一次打开且没有逐字数据时，后台尝试获取一次（结果记在 song.syncInfo，不重复尝试） */
 function maybeAutoWordTiming(song) {
-  if (state.settings.autoWordTiming === false) return;
-  if (song.timeline !== 'synced' || !song.title || song.syncInfo) return;
-  if (song.lines.some(l => l.wordTiming?.length)) return;
-  fetchWordTiming(song, { quiet: true }).catch(e => console.warn('[wordTiming]', e));
+  if (state.settings.autoWordTiming === false || !shouldAutoFetch(song)) return;
+  return fetchWordTiming(song, { quiet: true }).catch(e => console.warn('[wordTiming]', e));
 }
 
 export function updateSongHeader() {
@@ -115,7 +114,11 @@ export function updateSongHeader() {
   const wt = s?.lines?.filter(l => l.wordTiming?.length).length || 0;
   const coarse = s?.lines?.filter(l => isCoarseTiming(l.wordTiming)).length || 0;
   $('#song-timeline').textContent = !s ? '' : tl === 'synced' ? (wt ? (coarse > wt / 2 ? '分段同步' : '逐字同步') : '同步时间轴') : tl === 'synthetic' ? '估算时间轴' : '无歌词';
-  $('#song-timeline').title = wt ? `${wt}/${s.lines.length} 句有逐字时间轴（${s.syncInfo?.source || ''}）` : '';
+  $('#estimate-word-option').hidden = !(s?.lines?.length > wt - coarse);
+  const source = s?.syncInfo?.source;
+  $('#song-timeline').title = wt
+    ? `${wt}/${s.lines.length} 句有时间数据${source ? '（' + source + '）' : ''}，其中 ${coarse} 句为分段时间。`
+    : tl === 'synced' ? '已同步到每句。可在菜单中获取逐字时间轴。' : '';
   $('#song-timeline').dataset.tl = tl || '';
 }
 
@@ -349,156 +352,103 @@ export async function autoEnrich(song = state.song, { marumaru = true, timing = 
       if (cands.length && state.song === song) await applyMarumaru(cands[0], { quiet: true });
     })().catch(e => console.warn('[marumaru]', e.message)));
   }
-  if (timing && song.timeline === 'synced' && !song.lines.some(l => l.wordTiming?.length)) {
-    tasks.push(fetchWordTiming(song, { quiet: true }).catch(e => console.warn('[wordTiming]', e.message)));
-  }
+  if (timing) tasks.push(maybeAutoWordTiming(song));
   await Promise.allSettled(tasks);
 }
 
-// ---------------------------------------------------------------- 逐字时间轴（网易云 yrc / PetitLyrics）
-const median = (arr) => {
-  const a = [...arr].sort((x, y) => x - y);
-  return a.length ? a[Math.floor(a.length / 2)] : 0;
-};
-
-/**
- * 把外部逐字数据 ext=[{text, words:[{starttime,endtime,text}], zh?}] 按原文 + 时间就近匹配到本曲各行。
- * 用「时间差中位数」判断版本是否一致：差太多（不同版本/剪辑）则放弃；与中位数偏离过大的个别匹配也丢弃。
- */
-export function matchTiming(song, ext) {
-  const items = ext
-    .filter(e => e.words?.length)
-    .map(e => ({ key: normText(e.text || e.words.map(w => w.text).join('')), t: e.words[0].starttime / 1000, words: e.words, zh: e.zh || '', roma: e.roma || '' }))
-    .filter(e => e.key)
-    .sort((a, b) => a.t - b.t);
-  if (!items.length) return null;
-  const pairs = [];
-  for (const ln of song.lines) {
-    const key = normText(ln.text);
-    if (!key) continue;
-    let best = null, bestD = Infinity;
-    for (const e of items) {
-      if (e.key !== key) continue;
-      const d = e.t - ln.time;
-      if (Math.abs(d) < Math.abs(bestD)) { bestD = d; best = { words: e.words, zh: e.zh, roma: e.roma || '' }; }
-    }
-    if (!best) {
-      // 一行 LRC 可能对应外部数据里相邻的几行（或反之被拆开）：在时间附近找能拼出整行的连续片段
-      const near = items.filter(e => e.key.length >= 2 && key.includes(e.key) && Math.abs(e.t - ln.time) < 10);
-      for (let i = 0; i < near.length && !best; i++) {
-        let joined = '';
-        const words = [];
-        for (let j = i; j < near.length && joined.length < key.length; j++) {
-          joined += near[j].key;
-          words.push(...near[j].words);
-          if (joined === key) { best = { words, zh: '' }; bestD = near[i].t - ln.time; }
-        }
-      }
-    }
-    if (best && Math.abs(bestD) < 12) pairs.push({ ln, d: bestD, ...best });
-  }
-  if (pairs.length < Math.max(2, song.lines.length * 0.3)) return null;
-  const med = median(pairs.map(p => p.d));
-  if (Math.abs(med) > 5) return { rejected: true, median: med, matched: pairs.length };
-  const good = pairs.filter(p => Math.abs(p.d - med) <= 1.5);
-  return {
-    pairs: good, median: med, matched: good.length, total: song.lines.length,
-    ratio: good.length / song.lines.length,
-  };
-}
-
-function rankCandidates(list, song) {
-  const nt = normText(song.title);
-  const na = normText(song.artist).split(/[\/,、&]/).filter(Boolean);
-  const score = (c) => {
-    const t = normText(c.title);
-    let s = 0;
-    if (t === nt) s += 3; else if (t.includes(nt) || nt.includes(t)) s += 1;
-    const a = normText(c.artist);
-    if (na.some(x => x && a.includes(x))) s += 2;
-    if (/inst|カラオケ|off ?vocal|伴奏/i.test(c.title || '')) s -= 5;
-    return s;
-  };
-  return list.map((c, i) => ({ c, s: score(c), i })).sort((x, y) => y.s - x.s || x.i - y.i).map(x => x.c);
-}
+// openSong、导入后的自动补充和手动点击共享同一次查询。
+const timingJobs = new WeakMap();
 
 export async function fetchWordTiming(song = state.song, { quiet = false } = {}) {
   if (!song?.lines?.length) return null;
-  const results = [];
-  const notes = [];
-  let answered = 0;   // 有来源正常返回（而不是网络错误）才记录「已尝试」，网络故障时下次打开还会重试
-  const q = [song.title, song.artist].filter(Boolean).join(' ');
-  if (!quiet) setStatus('正在从网易云查找逐字时间轴…');
+  const running = timingJobs.get(song);
+  if (running) {
+    if (!quiet) {
+      running.quiet = false;
+      setStatus('正在查找逐字时间轴…');
+    }
+    return running.promise;
+  }
+  if (song.lines.every(l => l.wordTiming?.length)) {
+    if (!quiet) toast('所有歌词行已有逐字时间轴');
+    return null;
+  }
+  const job = { quiet };
+  timingJobs.set(song, job);
   try {
-    const res = await api.online.neteaseSearch(q);
-    answered++;
-    for (const c of rankCandidates(res.results || [], song).slice(0, 3)) {
-      const data = await api.online.neteaseLyric(c.id);
-      const ext = (data.lines || []).filter(l => l.wordTiming?.length)
-        .map(l => ({ text: l.text, words: l.wordTiming, zh: l.zh || '', roma: l.romaji || '' }));
-      if (ext.length < 3) { notes.push(`网易云「${c.title}」无逐字数据`); continue; }
-      const m = matchTiming(song, ext);
-      if (m?.rejected) { notes.push(`网易云「${c.title}」时间相差 ${m.median.toFixed(1)}s，疑似不同版本`); continue; }
-      if (m) results.push({ source: '网易云', ...m });
-      if (m && m.ratio >= 0.7) break;
-    }
-  } catch (e) {
-    notes.push('网易云：' + e.message);
+    job.promise = loadWordTiming(song, job);
+    return await job.promise;
+  } finally {
+    timingJobs.delete(song);
   }
-  if (!isWordMarks() && !results.some(r => r.ratio >= 0.7)) {
-    if (!quiet) setStatus('正在从 PetitLyrics 查找逐字时间轴…');
-    try {
-      const res = await api.online.petit(song.title || '', song.artist || '');
-      answered++;
-      const m = matchTiming(song, (res.lines || []).map(l => ({ text: l.text, words: l.words })));
-      if (m?.rejected) notes.push(`PetitLyrics 时间相差 ${m.median.toFixed(1)}s，疑似不同版本`);
-      else if (m) results.push({ source: 'PetitLyrics', ...m });
-      else notes.push('PetitLyrics 未匹配');
-    } catch (e) {
-      notes.push('PetitLyrics：' + e.message);
-    }
+}
+
+async function loadWordTiming(song, job) {
+  if (!job.quiet) setStatus('正在查找逐字时间轴…');
+  const original = song.lines.map(l => [l.text, l.time]);
+  const current = () => state.song === song && !job.cancelled;
+  const { best, failed, note } = await findWordTiming(song, api.online, { japanese: !isWordMarks(), current });
+  if (!current()) return null;
+  if (song.lines.length !== original.length || song.lines.some((l, i) => l.text !== original[i][0] || l.time !== original[i][1])) {
+    if (!job.quiet) { setStatus(''); toast('歌词或行时间已修改，请重新获取逐字时间轴'); }
+    return null;
   }
-  const best = results.sort((a, b) => b.matched - a.matched)[0];
-  if (state.song !== song) return null;
   if (!best) {
-    if (answered) {
-      song.syncInfo = { status: 'none', at: Date.now() / 1000, note: notes.join('；') };
-      api.patchSong(song.id, { syncInfo: song.syncInfo }).catch(() => {});
+    if (!failed && (!song.syncInfo || ['ok', 'none'].includes(song.syncInfo.status))) {
+      const status = song.lines.some(l => l.wordTiming?.length) ? 'ok' : 'none';
+      song.syncInfo = { ...song.syncInfo, status, version: TIMING_VERSION, at: Date.now() / 1000, note };
+      await api.patchSong(song.id, { syncInfo: song.syncInfo }).catch(() => {});
     }
-    setStatus('');
-    if (!quiet) toast('没有找到可用的逐字时间轴：' + (notes.join('；') || '无结果') + '。可用「按音拍估算句尾」+「对齐」校准。', { ms: 6000 });
+    if (!job.quiet && current()) {
+      setStatus('');
+      const fallback = state.settings.estimateWordHighlight ? '缺少逐字时间的行按估算高亮。' : '缺少逐字时间的行将整行亮起。';
+      toast('未找到可补充的逐字时间轴。' + (note ? note + '。' : '') + fallback, { ms: 5500 });
+    }
     return null;
   }
   const patches = [];
-  let romaLines = 0;
   const lyricSource = song.lyricSource?.source || song.source;
   for (const p of best.pairs) {
-    const patch = { id: p.ln.id, wordTiming: p.words };
-    p.ln.wordTiming = p.words;
-    if (!p.ln.zh && p.zh) { patch.zh = p.zh; p.ln.zh = p.zh; renderLineContent(p.ln); }
+    if (p.ln.wordTiming?.length) continue;
+    const patch = { id: p.ln.id, expectedText: p.ln.text, expectedTime: p.ln.time, wordTiming: p.words };
+    if (!p.ln.zh && p.zh) patch.zh = p.zh;
     // 网易云来源只使用所选曲目的罗马音，避免并行补时间轴时混入其他版本。
     if (!isWordMarks() && lyricSource !== 'netease' && !p.ln.wordsEdited
         && !p.ln.romaji && !p.ln.roMarks && !p.ln.roma && p.roma) {
       patch.roma = p.roma;
       patch.words = null;
       patch.romaVer = 0;
-      p.ln.roma = p.roma;
-      p.ln.words = null;
-      p.ln.romaVer = 0;
-      romaLines++;
     }
     patches.push(patch);
   }
-  await api.patchLines(song.id, patches, { record: false });
-  if (romaLines) { analysisGen++; analyzeSong(); }
-  const coarse = best.pairs.filter(p => isCoarseTiming(p.words)).length;
-  song.syncInfo = { status: 'ok', source: best.source, matched: best.matched, total: best.total,
+  const { lines } = await api.patchLines(song.id, patches, { record: false, guard: 'timing' });
+  if (!current()) return null;
+  if (!lines.length) {
+    if (!job.quiet) { setStatus(''); toast('当前歌词已更新，没有可补充的行'); }
+    return null;
+  }
+  const changed = new Map(lines.map(l => [l.id, l]));
+  let reanalyze = false;
+  for (const p of best.pairs) {
+    const saved = changed.get(p.ln.id);
+    if (!saved || p.ln.text !== saved.text || p.ln.time !== saved.time) continue;
+    p.ln.wordTiming = saved.wordTiming;
+    if (!p.ln.zh && saved.zh) { p.ln.zh = saved.zh; renderLineContent(p.ln); }
+    if (!p.ln.roma && saved.roma && !p.ln.wordsEdited) {
+      Object.assign(p.ln, { roma: saved.roma, words: null, romaVer: 0 });
+      reanalyze = true;
+    }
+  }
+  if (reanalyze) analyzeSong();
+  const coarse = lines.filter(l => isCoarseTiming(l.wordTiming)).length;
+  song.syncInfo = { status: 'ok', version: TIMING_VERSION, source: best.source, matched: song.lines.filter(l => l.wordTiming?.length).length, total: best.total,
     median: Math.round(best.median * 100) / 100, coarse, at: Date.now() / 1000 };
   await api.patchSong(song.id, { syncInfo: song.syncInfo }).catch(() => {});
+  if (!current()) return null;
   updateSongHeader();
   syncHighlight();
-  const msg = `已从${best.source}获取${coarse > best.matched / 2 ? '分段时间（不是真正的逐字数据，段内已按音拍补全）' : '逐字时间轴'}：${best.matched}/${best.total} 句`
-    + (Math.abs(best.median) >= 0.3 ? `（与 LRC 平均相差 ${best.median > 0 ? '+' : ''}${best.median.toFixed(2)} 秒，若听感不同步可点「对齐」）` : '');
+  const msg = `已从${best.source}获取${coarse > lines.length / 2 ? '分段时间' : '逐字时间轴'}，补充了 ${lines.length}/${best.total} 句`
+    + (Math.abs(best.median) >= 0.3 ? `（与 LRC 的时间差中位数为 ${best.median > 0 ? '+' : ''}${best.median.toFixed(2)} 秒，若听感不同步可点「对齐」）` : '');
   setStatus(msg);
   toast(msg, { ms: 4500 });
   return best;
@@ -507,6 +457,8 @@ export async function fetchWordTiming(song = state.song, { quiet = false } = {})
 export async function clearWordTiming() {
   const song = state.song;
   if (!song) return;
+  const job = timingJobs.get(song);
+  if (job) { job.cancelled = true; setStatus(''); }
   const lines = song.lines.filter(l => l.wordTiming?.length);
   if (!lines.length) { toast('当前歌曲没有逐字时间轴'); return; }
   await api.patchLines(song.id, lines.map(l => ({ id: l.id, wordTiming: null })), { record: false });
@@ -514,7 +466,8 @@ export async function clearWordTiming() {
   song.syncInfo = { status: 'cleared', at: Date.now() / 1000 };
   await api.patchSong(song.id, { syncInfo: song.syncInfo }).catch(() => {});
   updateSongHeader();
-  toast(`已清除 ${lines.length} 句的逐字时间轴，改用音拍估算`);
+  syncHighlight();
+  toast(`已清除 ${lines.length} 句的逐字时间轴，改用${state.settings.estimateWordHighlight ? '逐词估算' : '整行高亮'}`);
 }
 
 export async function translateMissing() {

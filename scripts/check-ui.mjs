@@ -463,6 +463,88 @@ try {
   assert.equal(await phone.locator('.vb-row').count(),0);
   assert.deepEqual(errors,[]);
   console.log('✓ 内外屏曲库动画、三千个收藏词的后台统计、滚动、搜索及编辑保存');
+  const toggle = phone.locator('#estimate-word-option input');
+  await phone.evaluate(async()=>{
+    const {state} = await import('/js/state.js');
+    const {renderSong,applyDisplayClasses} = await import('/js/render.js');
+    const {player,syncHighlight} = await import('/js/player.js');
+    const {updateSongHeader} = await import('/js/song.js');
+    Object.assign(state.settings,{viewMode:'sing',songLang:'ja',layout:'stack',showRomaji:true});
+    Object.assign(player,{mode:'timer',timerRunning:false,timerBase:.4});
+    const words = [{t:'空',k:'そら',r:'sora'},{t:'色',k:'いろ',r:'iro'}];
+    state.song = {id:'highlight-test',timeline:'synced',lines:[
+      {text:'空色',words,time:0},
+      {text:'空色',words,time:4,wordTiming:[{text:'空',starttime:4000,endtime:5000},{text:'色',starttime:5000,endtime:6000}]},
+    ]};
+    applyDisplayClasses();
+    renderSong();
+    updateSongHeader();
+    syncHighlight();
+  });
+  assert.ok(await toggle.isVisible() && !await toggle.isChecked());
+  const unfilled = phone.locator('.line.active :is(.jp,.ro) .kc:not(.sung)');
+  assert.equal(await unfilled.count(),0);
+  assert.equal(await phone.locator('.line.active .jp .kc.sung').count(),2);
+  assert.equal(await phone.locator('.line.active .singing').count(),0);
+  await toggle.check();
+  assert.ok(await unfilled.count()>0);
+  assert.equal(await phone.locator('.line.active .singing').count(),1);
+  assert.equal(await phone.evaluate(()=>JSON.parse(localStorage.getItem('jls-settings')).estimateWordHighlight),true);
+  await toggle.uncheck();
+  assert.equal(await unfilled.count(),0);
+  await phone.evaluate(async()=>{
+    const {player,syncHighlight}=await import('/js/player.js');
+    player.timerBase=5.1;
+    syncHighlight();
+  });
+  assert.equal(await phone.locator('.line.active .jp .kc.sung').count(),1);
+  await phone.evaluate(async()=>{
+    const {state}=await import('/js/state.js');
+    const {updateSongHeader}=await import('/js/song.js');
+    state.song.lines.shift();
+    updateSongHeader();
+  });
+  assert.ok(await toggle.isHidden());
+  console.log('✓ 默认整行高亮、即时切换与保存、保留精确逐字时间及自动隐藏复选框');
+  for (const width of [390,1280]) {
+    await phone.setViewportSize({width,height:844});
+    const issues = await phone.evaluate(async()=>{
+      const {state} = await import('/js/state.js');
+      const {applyDisplayClasses,renderSong} = await import('/js/render.js');
+      const {player,syncHighlight} = await import('/js/player.js');
+      const issues = [];
+      function show(line, options) {
+        Object.assign(state.settings,{viewMode:'sing',showFurigana:true,showRomaji:true,wordStyleLongOnly:false,estimateWordHighlight:true},options);
+        Object.assign(player,{mode:'timer',timerRunning:false,timerBase:.1});
+        state.song = {lines:[line],timeline:'synced'};
+        applyDisplayClasses();
+        renderSong();
+        syncHighlight();
+        return line._el.querySelector('.jp');
+      }
+      for (const layout of ['stack','inline']) {
+        for (const wordStyle of ['box','tint']) for (const fontKa of [1,1.8]) {
+          const jp = show({time:0,text:'踊りzodiac',words:[{t:'踊り',k:'おどり',r:'odori'},{t:'zodiac'}]},
+            {songLang:'ja',layout,wordStyle,fontKa,romajiOnKana:true});
+          const [ja,en] = [...jp.querySelectorAll('.w')].map(w=>w.getBoundingClientRect());
+          if (Math.abs(ja.height-en.height)>.5 || Math.abs(ja.top-en.top)>.5) issues.push([layout,wordStyle,fontKa,ja.height,en.height]);
+          if (!jp.querySelector('.w.singing')) issues.push('估算时未标出当前词');
+        }
+        for (const songLang of ['en','ko']) {
+          const jp = show({time:0,text:'编曲 Arranger 温菁 /张迦南 편곡'},{layout,songLang});
+          const han = [...jp.querySelectorAll('.w-p .kc')].filter(ch=>/[一-龥]/.test(ch.textContent));
+          for (const [start,end] of [[0,1],[2,3],[4,6]]) {
+            const a=han[start].getBoundingClientRect(), b=han[end].getBoundingClientRect();
+            if (Math.abs(a.top-b.top)>.5 || a.left>=b.left) issues.push([layout,songLang,start]);
+          }
+          if (jp.scrollWidth>jp.clientWidth+1) issues.push([layout,songLang,'overflow']);
+        }
+      }
+      return issues;
+    });
+    assert.deepEqual(issues,[],width+' 混排歌词异常 '+JSON.stringify(issues));
+  }
+  console.log('✓ 日英注音框等高、英韩模式中文横排及当前词高亮');
 } finally {
   await browser?.close();
   server.close();

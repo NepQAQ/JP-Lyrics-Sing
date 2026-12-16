@@ -477,7 +477,7 @@ export async function prepareAudio(file) {
 // 一次选择 / 拖入多个文件，自动识别「歌曲」与「歌词」：扩展名 → MIME → 文件头魔数 / 文本内容。
 // 多首歌一起导入时按文件名配对（「歌手 - 歌名.mp3」配「歌手 - 歌名.lrc」）。
 const AUDIO_EXT = new Set(['mp3', 'm4a', 'mp4', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'webm', 'ncm', 'wma', 'ape']);
-const LYRIC_EXT = new Set(['lrc', 'txt', 'krc', 'qrc']);
+const LYRIC_EXT = new Set(['lrc', 'yrc', 'txt', 'krc', 'qrc']);
 const imp = { files: [], songs: [] };   // files: [{file, kind, text?, prepared?, meta?}]
 
 const baseName = (name) => String(name || '').replace(/\.[^.]+$/, '');

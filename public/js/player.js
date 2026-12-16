@@ -3,7 +3,7 @@ import { $, $$, fmtTime, toast, bus, setStatus } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { renderLineContent } from './render.js';
-import { getWords, isWordMarks } from './english.js';
+import { isWordMarks } from './english.js';
 import { lineStart, segmentRange, rangeForLines, karaokeProgress, weightedChars, findActiveLineIdx, LINE_PREROLL } from './timing.js';
 import { selection } from './selection.js';
 
@@ -330,14 +330,21 @@ function applySung(k, n) {
 function updateKaraoke(line, t) {
   if (!line._el || state.settings.viewMode === 'read' && !isPlaying()) return;
   const jp = line._el.querySelector('.jp');
-  const words = getWords(line);
-  if (!Array.isArray(words)) return;
   const en = isWordMarks();
   const lines = state.song.lines;
   const kj = buildKaraoke(jp, 'rt, .w-ro, .en-note, .liaison-arc, .en-brk');
-  const { p, weighted } = karaokeProgress(lines, state.activeIdx, t);
+  const { p, weighted, active, wholeLine = false } = karaokeProgress(lines, state.activeIdx, t);
+  line._el.classList.toggle('whole-line', wholeLine);
   // 无逐字时间轴时按音拍加权（汉字按读音拍数），有逐字时间轴时按字；英语按字符均匀推进
-  applySung(kj, (!en && weighted) ? weightedChars(line, p, kj.chars.length) : p * kj.chars.length);
+  const pos = (!en && weighted) ? weightedChars(line, p, kj.chars.length) : p * kj.chars.length;
+  applySung(kj, pos);
+  // 指向正在唱的词。停顿时只保留已唱颜色，不提前标出下一个词。
+  const word = active ? kj.chars[Math.floor(pos + 1e-8)]?.closest('.w:not(.w-p)') : null;
+  if (word !== kj.word) {
+    kj.word?.classList.remove('singing');
+    word?.classList.add('singing');
+    kj.word = word;
+  }
   const ro = line._el.querySelector('.ro');
   if (ro && ro.textContent.trim()) {
     const kr = buildKaraoke(ro, '.ro-brk, .ro-link, .liaison-arc');

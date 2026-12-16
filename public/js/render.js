@@ -55,7 +55,10 @@ function englishJpHTML(line, { inline = false } = {}) {
   const koRoMarks = inline && ko ? getReadingMarks(line) : null;
   let color = 0;
   return words.map((w, i) => {
-    if (w.p) return `<span class="w w-p" data-wi="${i}">${escapeHTML(w.t)}</span>`;
+    if (w.p) {
+      const han = /\p{Script=Han}/u.test(w.t) ? ' w-han' : '';
+      return `<span class="w w-p${han}" data-wi="${i}">${escapeHTML(w.t)}</span>`;
+    }
     const ci = color++;
     const m = w.m || {};
     const slash = Array.isArray(m.slash) ? m.slash : [];

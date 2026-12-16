@@ -18,7 +18,7 @@
 | 本地导入 | 一次选择 / 拖入多个文件，按扩展名 → MIME → 文件头 / 文本内容自动识别「歌曲」与「歌词」（识别错可手动改）；多首歌一起导入时按文件名自动配对；NCM 在浏览器 Web Worker 中还原并读取歌名/歌手；歌名优先级：NCM 元数据 > LRC `[ti]/[ar]` > 文件名 `歌手 - 歌名`；无歌词时导入后自动打开联网搜索 |
 | 联网歌词 | 网易云（经自建 Worker 代理，含翻译 / 逐字 yrc）、LRCLIB（同步 / 纯文本）、曲库内搜索；结果可「新建到曲库」或「绑定到当前歌曲（保留已上传音频）」；同来源同 ID 去重 |
 | 歌单 | 支持自建歌单、多歌单收藏、歌单内去重和网易云公开歌单导入。「管理歌单」可按名称、创建时间、最近更新或曲目数排列歌单。曲库和每个歌单分别记住歌曲排序，支持手动、添加时间、歌名、日语读音、歌手、专辑和时长。网易云歌单可批量导入歌词并续跑，进度随云同步，不下载音频。详见 [`docs/playlist-import.md`](docs/playlist-import.md) |
-| 自动补充 | 逐字时间轴（网易云 yrc 优先，PetitLyrics 兜底，本地导入的歌也会自动获取一次）；Marumaru 注音（演唱读法）+ 中文；MyMemory 机器翻译补全中文；AI 校对读音 / 罗马音（可选，自配 AI 接口） |
+| 自动补充 | 逐字时间轴（网易云 YRC、AMLL、日语 PetitLyrics），也可直接导入 YRC 或增强 LRC；Marumaru 注音（演唱读法）+ 中文；MyMemory 机器翻译补全中文；AI 校对读音 / 罗马音（可选，自配 AI 接口） |
 | 播放 | 本地音频 / 计时器（配合外部播放器）两种音源；全局倍速 0.5–1.5×（变速保持音高，可关）；歌词偏移 ±0.1s 微调与一键「对齐」（A）；单句播放 / 单句循环（起止按逐字时间或音拍估算，不会切进下一句）；上/下一句；逐字 KTV 进度（无逐字数据时按音拍加权）；跟唱模式自动居中 |
 | 打轴 | 纯文本歌词边听边按 `T` 给每句打时间，完成后时间轴变为「同步」 |
 | 分词显示 | kuromoji 分词后按「文节」组合成单词（`風に`、`触った`、`中で`）；单词样式：边框 / 交替底色 / 下划线 / 无，可「仅长句启用」；布局：分行（原文 / 罗马音 / 中文）或逐词对照（每个词竖排：注音-汉字-罗马音）；悬停原文词 ↔ 罗马音词互相高亮 |
@@ -86,7 +86,7 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 
 - **持久化**：衍生版存服务端 SQLite；本版改为纯客户端——设置存 `localStorage`，歌曲 / 歌词行 / 编辑历史 / 快照 / 我的词典 / 音频（Blob）全部存浏览器 `IndexedDB`。数据模型（Song / Line / Word）与衍生版一致。
 - **音频**：衍生版由服务器 FileResponse（HTTP Range）提供；本版音频以 Blob 存 IndexedDB，播放时生成 object URL，进度拖动由浏览器本地解码支持，不上传任何文件。
-- **在线歌词源**：衍生版经 Python 服务端转发；本版改为浏览器直连（LRCLIB / PetitLyrics / MyMemory / TTS 均允许 CORS）+ 自建 Cloudflare Worker 代理（网易云 / Marumaru 无 CORS 头，必须经代理）。
+- **在线歌词源**：衍生版经 Python 服务端转发；本版改为浏览器直连（LRCLIB / AMLL / PetitLyrics / MyMemory / TTS 均允许 CORS）+ 自建 Cloudflare Worker 代理（网易云 / Marumaru 无 CORS 头，必须经代理）。
 - **LRC 解析 / 生成**：衍生版在服务端 lrc.py；本版在客户端 api.js 内实现（含双语行合并、纯文本合成时间轴）。
 
 ## 第三方服务一览
@@ -107,6 +107,7 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 | [LRCLIB](https://lrclib.net/) | `GET https://lrclib.net/api/search` | 歌词搜索，返回多个候选结果（含行级时间轴、纯文本歌词、元数据） | 允许 | 是（主搜索入口） |
 | 网易云歌词代理（自建 Worker） | `GET {PROXY}/api/search`、`GET {PROXY}/api/lyric` | 网易云歌词：`yrc` 逐字时间轴、`tlyric` 人工中文翻译、`yromalrc` 罗马音 | 由 Worker 提供 | 否（不可用时自动回退 LRCLIB） |
 | 网易云歌单代理（自建 Worker） | `GET {PROXY}/api/playlist/search`、`GET {PROXY}/api/playlist`、`GET {PROXY}/api/playlist/tracks` | 公开歌单搜索、歌单详情（全量曲目 ID + 前 1000 首元数据）、分批补齐剩余曲目元数据 | 由 Worker 提供 | 否（仅歌单功能需要） |
+| [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) | `GET https://raw.githubusercontent.com/amll-dev/amll-ttml-db/refs/heads/main/ncm-lyrics/{id}.yrc` | 按网易云歌曲 ID 获取逐词时间，歌词匹配在本地完成 | 允许 (`*`) | 否 |
 | [PetitLyrics](https://petitlyrics.com/) | `POST https://p0.petitlyrics.com/api/GetPetitLyricsData.php` | 获取 Type 3 逐字时间轴（每个字都有 starttime/endtime），用于 KTV 式渐变高亮 | 允许 (`*`) | 否（无数据时回退线性估算） |
 | [marumaru-x.com](https://www.marumaru-x.com/) | `GET {PROXY}/api/marumaru/search/<关键词>`、`GET {PROXY}/api/marumaru/lyric?url=...` | 搜索带 ruby 注音的日文歌词页，获取注音、罗马音和中文翻译（Worker 代理解析） | 由 Worker 提供 | 否（补充来源，国内直连） |
 
@@ -140,7 +141,7 @@ https://jp-lyrics-proxy.nepqaq.workers.dev）
 
 网易云来源相对 LRCLIB 的优势：
 
-- `yrc` 逐字时间轴（不是每首歌都有，没有时回退到行级时间轴 + PetitLyrics 匹配）；
+- `yrc` 逐字时间轴（不是每首歌都有，没有时尝试 AMLL，日语另查 PetitLyrics）；
 - `tlyric` / `ytlrc` 人工中文翻译，与歌词行同源，天然对齐；
 - `yromalrc` / `romalrc` 罗马音，优先使用当前绑定的网易云版本；旧歌打开时会重新尝试补取，手动修改的读音和标记不受影响。
 
@@ -243,7 +244,7 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 | 分词与注音 | kuroshiro + kuromoji，词典文件放在 `public/dict/`，所需脚本随站点分发 |
 | 罗马音 | kuroshiro Hepburn 转写，失败时使用内置 kana fallback |
 | 歌词搜索 | LRCLIB API（浏览器直连）+ 网易云（Worker 代理） |
-| 逐字时间轴 | 网易云 yrc（Worker 代理）优先，PetitLyrics API（Type 3）兜底 |
+| 逐字时间轴 | 网易云 YRC（Worker 代理）、AMLL、日语 PetitLyrics（Type 3） |
 | KTV 渐变高亮 | CSS `background-clip: text` + `linear-gradient` + `requestAnimationFrame` |
 | 歌词注音补充 | marumaru-x.com 歌词页，经自建 Worker 代理抓取解析（国内直连） |
 | 中文翻译 | MyMemory 免费翻译 API（浏览器直连） |
@@ -292,7 +293,8 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 - 未开启云同步时，所有数据仅存当前浏览器，清除站点数据或换设备后曲库清空；重要歌曲请导出 LRC 备份（开启云同步后可跨设备恢复，见「云同步」一节）。
 - 首次生成假名需要加载 kuromoji 词典，可能需要等待几秒。
 - 直接双击打开 `index.html` 时，部分浏览器可能拦截本地词典请求；建议使用本地服务器。
-- PetitLyrics 逐字时间轴为日本曲库，非日语歌曲可能无数据；此时回退到线性估算渐变。
+- 开启「自动获取逐字时间轴」后，打开已按行同步、逐字覆盖不足 70% 的歌曲会尝试补齐缺失行。未命中时，七天后再次打开可重试。手动点击「获取逐字时间轴」可立即重查，已手动打轴或清除的歌曲不会自动补充。
+- 有精确逐字时间的歌词按原时间高亮。缺少逐字时间或只有分段时间的行默认整行亮起。勾选时间轴右侧的「逐词估算」可按读音或字符推算这些行的高亮进度，长音和停顿可能有偏差。此选项会随设置保存，不影响单句循环的句尾设置。
 - 免费翻译和 TTS 接口可能受网络、跨域、频率限制影响；应用会按中国区接口、VOICEVOX、浏览器日语语音顺序兜底。
 - Marumaru 代理依赖 marumaru-x.com 的页面结构，站点改版时需要更新解析逻辑。
 - 自动注音和罗马音无法保证所有专有名词、歌词特殊读法都完全准确，可用「我的词典」与行编辑器修正。
@@ -313,7 +315,7 @@ NCM 算法参考 [ncmdump-js](https://github.com/ant-cave/ncmdump-js/tree/aa127b
 - **界面动效**：卡片 3D 翻面、提示条、按钮按下反馈、角标脉冲、分段控件指示块借鉴自
   [Animation Handbook](https://github.com/matinmonshizadeh/animation-handbook)（MIT，Copyright (c) 2026 Matin Monshizadeh），
   仅借鉴思路与 CSS 手法并重写适配本项目；完整许可原文与逐条对应关系见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)。
-- **歌词 / 翻译 / TTS 服务**：LRCLIB、PetitLyrics、marumaru-x.com、MyMemory、百度 / 有道 / VOICEVOX / Google TTS，见上文「第三方服务一览」。
+- **歌词 / 翻译 / TTS 服务**：LRCLIB、AMLL、PetitLyrics、marumaru-x.com、MyMemory、百度 / 有道 / VOICEVOX / Google TTS，见上文「第三方服务一览」。
 
 ## Marumaru 搜索离线索引
 

@@ -123,6 +123,29 @@ export default {
         );
       }
 
+      // 可选 Workers VPC 绑定。按接口逐项启用，超时或异常时沿用原处理器。
+      const route = path.match(/^\/api\/(search(?:\/.*)?|lyric|playlist(?:\/tracks|\/search(?:\/.*)?)?)$/);
+      if (route && env.TENCENT_MUSIC && env.TENCENT_ROUTES?.split(',').includes(route[1].split('/')[0])) {
+        try {
+          const target = new URL('http://music.internal');
+          target.pathname = url.pathname;
+          target.search = url.search;
+          const result = await env.TENCENT_MUSIC.fetch(target.href, {
+            redirect: 'manual', signal: AbortSignal.timeout(3000),
+          });
+          if (result.ok && result.headers.get('content-type')?.includes('application/json')) {
+            const data = await result.json();
+            if (!data.error) {
+              return Response.json(data, { headers: {
+                ...corsHeaders(request, env), 'Cache-Control': 'no-store', 'X-Music-Source': 'tencent',
+              } });
+            }
+          }
+        } catch {
+          console.warn('Tencent music request failed, falling back to Worker');
+        }
+      }
+
       if (path === '/api/search' || path.startsWith('/api/search/')) {
         return await handleSearch(request, url, env, ctx);
       }

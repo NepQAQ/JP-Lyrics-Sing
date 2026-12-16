@@ -46,6 +46,7 @@
     --hl-y: #7a6a12; --hl-g: #23613a; --hl-b: #24467c; --hl-p: #7a2f50; --hl-o: #7c4a1c; --hl-ink: #fff;
     --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.45);
     color-scheme: dark;
+    --brand-filter: url(#brand-night);
   }
 }
 :root[data-theme="dark"], :root[data-theme="dusk"] {
@@ -58,6 +59,7 @@
   --hl-y: #7a6a12; --hl-g: #23613a; --hl-b: #24467c; --hl-p: #7a2f50; --hl-o: #7c4a1c; --hl-ink: #fff;
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.45);
   color-scheme: dark;
+  --brand-filter: url(#brand-night);
 }
 /* 浅色系主题：只覆盖核心 token，分词交替色 / 荧光笔沿用默认浅色值 */
 :root[data-theme="mint"] {

@@ -3,9 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>JP Lyrics Sing · 外语跟唱</title>
+  <title>SE-NO! · 外语跟唱</title>
+  <meta name="application-name" content="SE-NO!" />
   <meta name="theme-color" content="#131535" />
-  <link rel="icon" href="art/mark.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="art/se-no-touch.png" />
+  <link rel="icon" type="image/png" sizes="96x96" href="art/se-no.png" />
   <link rel="stylesheet" href="css/app.css" />
   <link rel="stylesheet" href="css/card-swipe.css" />
   <link rel="stylesheet" href="css/playlists.css" />
@@ -18,11 +20,21 @@
   <script type="module" src="lib/dawnui/controls.js"></script>
 </head>
 <body data-app="lyrics" data-source="audio">
+<!-- 夜间字标：降低白色字面的亮度，保留薄荷色连音符和粉色麦克风。 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <filter id="brand-night" color-interpolation-filters="sRGB">
+      <feColorMatrix values=".96 -.08 -.25 0 0
+                             -.03 .86 -.12 0 0
+                              .00 .00  .91 0 0
+                              .00 .00  .00 1 0" />
+    </filter>
+  </defs>
+</svg>
 <header class="topbar">
   <div class="brand">
     <button id="btn-sidebar" class="icon-btn" type="button" title="曲库" aria-label="切换曲库" aria-controls="library"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16"/></svg></button>
-    <img src="art/mark.svg" width="38" height="38" alt="" />
-    <strong>JP Lyrics <span>Sing</span></strong>
+    <img class="brand-logo" src="art/se-no.webp" width="560" height="239" alt="SE-NO!" />
   </div>
   <nav class="app-tabs glass" aria-label="学习模式">
     <button type="button" data-app="lyrics"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17V5l12-2v12M9 9l12-2M9 17a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0M21 15a3.5 3 0 1 1-7 0 3.5 3 0 0 1 7 0"/></svg>歌词</button>
@@ -75,7 +87,7 @@
     </div>
   </div>
   <div class="set-group">
-    <div class="set-label">视图<span id="app-version" aria-label="当前版本">v2026.12.17.3</span></div>
+    <div class="set-label">视图<span id="app-version" aria-label="当前版本">v2026.12.17.4</span></div>
     <div class="seg small">
       <label><input type="radio" name="vm" value="sing" data-set="viewMode" /><span>跟唱 · 自动居中</span></label>
       <label><input type="radio" name="vm" value="read" data-set="viewMode" /><span>阅读</span></label>
@@ -359,7 +371,7 @@
     <div class="cover" id="track-art" aria-hidden="true"></div>
       <div class="song-head">
     <div class="song-title-row">
-      <span id="song-title" class="song-title">JP Lyrics Studio</span>
+      <span id="song-title" class="song-title">SE-NO!</span>
 
     </div>
     <div id="song-artist" class="song-artist">日语歌曲练习</div>

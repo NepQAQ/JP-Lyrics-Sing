@@ -35,6 +35,28 @@ try {
   await page.waitForSelector('.line.active');
   assert.equal(await page.locator('.lib-item').count(),6);
   await page.waitForFunction(()=>document.querySelector('#audio').readyState>=2);
+  const brand = page.locator('.brand-logo');
+  await brand.evaluate(img => img.decode());
+  assert.equal(await brand.getAttribute('alt'), 'SE-NO!');
+  const logoSize = await brand.boundingBox();
+  const selectTheme = async theme => {
+    await click('#btn-theme');
+    await click('.theme-opt[data-theme="'+theme+'"]');
+  };
+  const nightLogo = () => brand.evaluate(img => getComputedStyle(img).filter.includes('brand-night'));
+  await selectTheme('dark');
+  assert.equal(await nightLogo(), true);
+  await page.emulateMedia({colorScheme:'dark'});
+  await selectTheme('light');
+  assert.equal(await nightLogo(), false);
+  await selectTheme('auto');
+  assert.equal(await nightLogo(), true);
+  await page.emulateMedia({colorScheme:'light'});
+  assert.equal(await nightLogo(), false);
+  await selectTheme('dusk');
+  assert.equal(await nightLogo(), true);
+  assert.deepEqual(await brand.boundingBox(), logoSize);
+  console.log('✓ SE-NO! 字标跟随主题和系统模式切换，尺寸保持不变');
   async function checkTabs() {
     await page.waitForFunction(() => {
       const groups = [...document.querySelectorAll('.lt-seg')].filter(g=>g.offsetWidth);

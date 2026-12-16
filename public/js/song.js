@@ -105,7 +105,7 @@ export function updateSongHeader() {
   const s = state.song;
   const art = $('#track-art');
   if (art) bindCover(art, s, true);
-  $('#song-title').textContent = s ? s.title || '未命名歌曲' : 'JP Lyrics Sing';
+  $('#song-title').textContent = s ? s.title || '未命名歌曲' : 'SE-NO!';
   $('#song-artist').textContent = s ? [s.artist, isStudy(s.id) ? '原创练习曲' : ''].filter(Boolean).join(' · ') : '导入或搜索歌曲';
   $('#offset-input').value = String(s?.offset || 0);
   document.body.classList.toggle('has-song', !!s);

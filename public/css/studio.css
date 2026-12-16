@@ -61,8 +61,7 @@ option { background:var(--surface); color:var(--text) }
 .topbar, .brand,.top-actions,.app-tabs,.views,.tools-group,.stage-tools,.sidebar-head,.lib-filter-row,.sidebar-foot { display:flex; align-items:center }
 .topbar { justify-content:space-between; position:relative; gap:12px }
 .brand { gap:11px; letter-spacing:-.6px; font-size:20px; white-space:nowrap }
-.brand span { color:var(--accent) }
-.brand img { filter:drop-shadow(0 3px 12px #ad95ff36) }
+.brand-logo { width:128px; height:auto; min-width:0; filter:var(--brand-filter, drop-shadow(0 3px 12px #ad95ff36)) }
 #btn-sidebar { order:2; margin-left:8px; color:var(--muted) }
 .app-tabs,.views { padding:4px; gap:2px; border-radius:50px }
 .app-tabs { position:absolute; left:50%; transform:translateX(-50%) }
@@ -144,7 +143,7 @@ input::placeholder,textarea::placeholder { color:var(--muted); opacity:.9 }
   background-size:300% 300%; background-position:var(--x,0%) var(--y,0%);
   box-shadow:0 3px 10px #0a031825, inset 0 0 0 1px #ffffff24;
 }
-.cover.placeholder { background:var(--shade) url(../art/mark.svg) center / 62% no-repeat }
+.cover.placeholder { background:var(--shade) url(../art/se-no-icon.webp) center / 62% no-repeat }
 .cover > img { display:block; width:100%; height:100%; object-fit:cover; border-radius:inherit; pointer-events:none }
 .cover:has(> img) { background-image:none }
 .lib-item.pl-item .cover { width:36px; border-radius:9px; margin-right:3px }
@@ -188,7 +187,7 @@ body.focus { grid-template-rows:0 minmax(0,1fr) auto }
 @media(max-width:1040px) {
   :root { --top-h:74px; --sidebar-w:267px; --gutter:14px }
   .brand { font-size:17px; gap:8px }
-  .brand img { width:32px; height:32px }
+  .brand-logo { width:103px }
   #btn-sidebar { margin:0 }
   .app-tabs button { padding:0 13px; font-size:13px; gap:5px }
   .top-actions { gap:0 }
@@ -206,7 +205,7 @@ body.focus { grid-template-rows:0 minmax(0,1fr) auto }
 @media(max-width:870px) {
   #estimate-word-option { font-size:11px; gap:3px }
   #estimate-word-option .estimate-prefix { display:none }
-  .brand strong span,.top-actions [data-cmd=search] { display:none }
+  .top-actions [data-cmd=search] { display:none }
   .topbar .icon-btn { width:36px }
   .app-tabs button { padding:0 11px }
   .tl-badge { font-size:11px }
@@ -219,8 +218,7 @@ body.focus { grid-template-rows:0 minmax(0,1fr) auto }
   :root { --gutter:12px; --top-h:112px; --sidebar-w:min(342px,92vw); --player-safe:calc(env(safe-area-inset-bottom,0px) + 10px) }
   .topbar { align-items:flex-start; padding-top:10px; gap:0 }
   .brand { height:40px }
-  .brand strong span { display:inline }
-  .brand img { width:29px; height:29px }
+  .brand-logo { width:90px }
   #btn-sidebar { order:0; margin-left:-4px }
   .top-actions [data-cmd=search] { display:none }
   :root { --round:22px; --panel-inset:7px }
@@ -240,7 +238,7 @@ body.focus { grid-template-rows:0 minmax(0,1fr) auto }
   .sidebar-head .btn.primary { height:38px }
 }
 @media(max-width:402px) {
-  .top-actions [data-cmd=search],.brand strong span { display:none }
+  .top-actions [data-cmd=search] { display:none }
   .brand { gap:6px }
   .stage-tools { gap:5px }
 }
@@ -248,32 +246,41 @@ body.focus { grid-template-rows:0 minmax(0,1fr) auto }
   .stage-tools:has(#estimate-word-option:not([hidden])) .views button { padding-inline:5px }
 }
 @media(max-width:355px) {
-  .tl-badge,.brand strong:has(span) span { display:none }
+  .tl-badge { display:none }
   .topbar .icon-btn,.topbar .btn { width:32px; padding:0; justify-content:center }
 }
 @media(max-height:500px) and (orientation:landscape) {
+  .brand-logo { width:82px }
   :root { --top-h:54px; --gutter:8px; --player-safe:calc(6px + env(safe-area-inset-bottom)) }
-  .brand strong,.top-actions [data-cmd=search] { display:none }
+  .top-actions [data-cmd=search] { display:none }
   .app-tabs { width:auto; top:50%; bottom:auto; transform:translate(-50%,-50%) }
   .app-tabs button { height:31px }
   .stage-tools { height:38px }
+}
+@media(max-width:699px) and (max-height:500px) and (orientation:landscape) {
+  .topbar { align-items:center; padding-top:0; gap:4px; min-width:0 }
+  .app-tabs { position:relative; inset:auto; transform:none; flex:none }
+  .app-tabs button { padding-inline:6px; flex:none }
+  .top-actions { flex:none }
+}
+@media(max-width:580px) and (max-height:500px) and (orientation:landscape) {
+  .topbar .top-actions > button { width:32px; padding:0 }
+  .app-tabs button svg { display:none }
+  .app-tabs button { padding-inline:4px }
 }
 @media(prefers-reduced-transparency:reduce) { .glass { background:var(--surface); backdrop-filter:none } }
 
 .header-import { display:none }
 body:not(.sidebar-open) .header-import { display:grid }
 @media(max-width:699px) {
-  .brand strong span { display:none }
-  .brand { gap:7px; font-size:16px }
-  .brand img { order:0 }
+  .brand { gap:7px; font-size:16px; min-width:0 }
+  .brand-logo { flex-shrink:1 }
   .topbar .icon-btn { height:40px; width:36px }
   .brand #btn-sidebar { order:-1 }
   .topbar .header-import { color:var(--accent) }
-  .topbar:has(.cloud-status:not([hidden])) .brand img { display:none }
 }
 @media(max-width:355px) {
-  .brand img { display:none }
-  .topbar:has(.cloud-status:not([hidden])) .brand strong { display:none }
+  .brand-logo { width:72px }
 }
 .lib-item.expanded .lib-add-playlist,.lib-item.expanded .lib-del { margin-left:-5px }
 .lib-item.expanded .lib-meta { font-size:11px }

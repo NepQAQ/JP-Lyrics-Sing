@@ -37,9 +37,7 @@
       // 注意：wrangler 的 vars 不跨环境继承——`wrangler deploy -e production` 只读本块，
       // 顶层 vars 对生产部署完全不生效，因此这里必须维护一份与顶层完全同值的 vars；
       // 修改任意一处时必须同步另一处（含 ALLOWED_ORIGINS）
-      "vpc_services": [{ "binding": "TENCENT_MUSIC", "service_id": "01a27fc5-29e9-7392-9e05-b05ff734fef6" }],
       "vars": {
-        "TENCENT_ROUTES": "search",
         "ALLOWED_ORIGINS": "https://nepqaq.github.io,http://localhost:8765,http://127.0.0.1:8765",
         // 云同步 Dataverse 连接（非机密，可提交；机密 DATAVERSE_CLIENT_SECRET / JWT_SECRET
         // 是 Worker 级 Secret、部署保留，由用户在 Cloudflare 面板手动添加，不要写进本文件）

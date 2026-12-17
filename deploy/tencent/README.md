@@ -1,5 +1,15 @@
 # SE-NO! 上海站点
 
+## 可选的个人音频匹配
+
+仅用于有权下载的私人非商业练习。服务端独立安装 [Musicdl 2.14.2](https://pypi.org/project/musicdl/2.14.2/)，适用 [PolyForm Noncommercial](https://github.com/CharlesPikachu/musicdl/blob/master/LICENSE)。它不包含在网页或 APK 内。各录音另受原站许可限制。添加其他音源前需审核该站的下载许可和域名。
+
+使用 Python 3.12 在 `/opt/se-no/musicdl-2.14.2` 创建虚拟环境，安装 `musicdl==2.14.2` 并执行 `python -m pip check`。安装同目录的 `seno-musicdl.service` 和新版 `seno-cloud.service`。在仅 root 可读的 `/etc/se-no/musicdl.env` 中设置 `SENO_MUSICDL_IDS`，值是逗号分隔的现有用户 ID，不是用户名。文件缺失或为空时默认关闭。重载 systemd 后启动前者、重启后者。仅本机 18768 端口运行下载服务，禁止通过 nginx 直接公开。停用时清空名单并重启账号服务，再停用下载服务。
+
+联网搜歌时勾选导入后匹配，或从歌曲信息打开匹配面板。查询关键词会发送到网易云、ccMixter 和 Free Music Archive。只接受平台下载接口或有开放许可的文件，试听地址不会替代下载。搜索结果按账号绑定，十分钟失效。下载上限 50 MiB。后端用独立临时目录处理文件，设备按账号存至单独的 IndexedDB。清除该站点或应用数据会清除本机副本。普通上传仍参与同步，匹配副本不进入共享查重、导出和云库。
+
+运行 `node scripts/check-musicdl.mjs` 验证本机缓存、播放与账号隔离。可通过 `CHROME_BIN` 指定浏览器。测试使用本地样例，不访问线上账号。
+
 `www.nepqaq.asia` 使用仅 DNS 的 A 记录直连上海 nginx。静态网页、音乐查询、登录和同步服务在服务器本机运行。SQLite 保存账号、设置、单词本、歌曲、批注和音频。音乐搜索仍需访问网易云等外部内容源。原 Worker 和微软库与上海站独立，迁移后两边的写入不会自动合并。
 
 ## 服务器布局

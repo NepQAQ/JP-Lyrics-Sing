@@ -4,6 +4,8 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { openSong, updateSongHeader } from './song.js';
 import { loadSongAudio } from './player.js';
+import { initMusicdl, renderMusicdl } from './musicdl.js';
+import { privateInfo } from './musicdl-cache.js';
 import { readTextFile } from './editor.js';
 import { cloudAudioReady, cacheSongAudio, cacheAllAudio, removeSongAudioCache } from './cloud.js';
 import { getActivePlaylist, sortedPlaylistTracks, TRACK_SORT_MODES } from './playlist-core.js';
@@ -66,6 +68,7 @@ function songBadges(s) {
   const badges = [];
   if (s.lang) badges.push(`<span class="badge lang" title="语种：${LANG_LABEL[s.lang] || s.lang}">${LANG_LABEL[s.lang] || s.lang}</span>`);
   if (s.hasAudio) badges.push('<span class="badge ok" title="已上传音频">♪ 音频</span>');
+  if (privateInfo(s.id)) badges.push('<span class="badge ok" title="Musicdl · 不参与云同步">♪ 仅本机</span>');
   if (s.timeline === 'synced') badges.push('<span class="badge" title="有同步时间轴">同步</span>');
   else if (s.timeline === 'synthetic') badges.push('<span class="badge warn" title="纯文本歌词，时间为估算，可打轴">估算</span>');
   else badges.push('<span class="badge warn">无歌词</span>');
@@ -704,6 +707,7 @@ export function openSongInfo() {
   $('#si-album').value = s.album || '';
   $('#si-audio').textContent = s.audio ? `${s.audio.name}（${(s.audio.size / 1048576).toFixed(1)} MB）` : '未上传';
   $('#si-remove-audio').hidden = !s.audio;
+  renderMusicdl();
   $('#dlg-info').showModal();
 }
 
@@ -728,6 +732,7 @@ async function replaceAudio(file) {
 }
 
 export function initLibrary() {
+  initMusicdl();
   document.addEventListener('click', event => {
     for (const row of $$('.lib-item.expanded')) {
       if (!row.contains(event.target)) row.classList.remove('expanded');

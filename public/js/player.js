@@ -2,6 +2,7 @@
 import { $, $$, fmtTime, toast, bus, setStatus } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
+import { usesPrivate, privateUrl } from './musicdl-cache.js';
 import { renderLineContent } from './render.js';
 import { isWordMarks } from './english.js';
 import { readingPosition } from './romaji-rhythm.js';
@@ -168,12 +169,11 @@ export function loadSongAudio(song) {
   pause();
   a.removeAttribute('src');
   a.load();
-  if (song?.audio) {
+  if (usesPrivate(song) || song?.audio) {
     // 音频以 Blob 存于 IndexedDB，object URL 异步生成；期间先进入音频模式
     player.hasAudio = true;
     setMode('audio');
-    const bust = String(song.audio.size || '') + (song.updatedAt || '');
-    api.audioUrl(song.id, bust).then((url) => {
+    playbackUrl(song).then((url) => {
       if (token !== audioLoadToken) return; // 已切换到其他歌曲
       a.src = url;
       a.load();
@@ -199,6 +199,12 @@ export function loadSongAudio(song) {
   a.playbackRate = player.rate;
   updateTimeUI();
   updatePlayUI();
+}
+
+async function playbackUrl(song) {
+  if (usesPrivate(song)) return privateUrl(song.id);
+  if (!song.audio) throw new Error('这首歌没有音频，请先上传或下载音频');
+  return api.audioUrl(song.id, String(song.audio.size || '') + (song.updatedAt || ''));
 }
 
 export function setMode(mode, { quiet = false } = {}) {
@@ -425,8 +431,7 @@ export async function playLinePreview(songId, lineId) {
   const lines = song?.lines || [];
   const index = lines.findIndex(line => line.id === lineId);
   if (index < 0) throw new Error('找不到这句歌词，歌曲可能已修改');
-  if (!song.audio) throw new Error('这首歌没有音频，请先上传或下载音频');
-  const url = await api.audioUrl(song.id, String(song.audio.size || '') + (song.updatedAt || ''));
+  const url = await playbackUrl(song);
   if (generation !== previewGeneration) return false;
   if (!url) throw new Error('找不到本地音频，请先下载或上传音频');
   const { start, end } = segmentRange(lines, index);

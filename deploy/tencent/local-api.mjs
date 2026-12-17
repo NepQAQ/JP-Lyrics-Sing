@@ -38,6 +38,9 @@ function enforceLimit(limiter, key) {
 export function localApi(env, db) {
   const login = createLoginLimiter();
   const register = createLoginLimiter();
+  const mdlBuckets = new Map();
+  const enabled = uid => env.musicdlIds?.has(uid) === true;
+  const profile = user => enabled(user.id) ? { ...user, musicdl: true } : user;
   const get = (sql, ...args) => db.prepare(sql).get(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const summary = 'songId,title,artist,badges,audioPath,updatedAt';
@@ -80,7 +83,7 @@ export function localApi(env, db) {
       }
     }
     limiter.reset(bucket);
-    return { user, token: await issueUserToken(user, env) };
+    return { user: profile(user), token: await issueUserToken(user, env) };
   }
 
   async function route(request, url, headers, legacyAndroid) {
@@ -97,7 +100,43 @@ export function localApi(env, db) {
     const { uid } = await requireUser(request, env);
     const user = get('SELECT id,username,email FROM users WHERE id=?', uid);
     if (!user) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在');
-    if (path === '/api/auth/me' && method === 'GET') return { user };
+    if (path === '/api/auth/me' && method === 'GET') return { user: profile(user) };
+    if (path === '/api/cloud/musicdl/search' || path === '/api/cloud/musicdl/download') {
+      if (!enabled(uid)) throw new ApiError(403, 'FORBIDDEN', '此账号未开通音频获取');
+      if (method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED', '请使用 POST');
+      const input = await readJsonBody(request, 4096);
+      const download = path.endsWith('/download');
+      const payload = { uid };
+      if (download) {
+        if (!/^[0-9a-f]{40}$/.test(String(input?.ticket))) throw new ApiError(400, 'BAD_REQUEST', '请选择搜索结果');
+        payload.ticket = String(input.ticket);
+      } else {
+        payload.q = String(input?.q || '').trim();
+        if (!payload.q || payload.q.length > 120) throw new ApiError(400, 'BAD_REQUEST', '请输入歌名或歌手');
+        if (/^[1-9]\d{0,14}$/.test(String(input?.sid))) payload.sid = String(input.sid);
+      }
+      const bucket = uid + path;
+      const times = (mdlBuckets.get(bucket) || []).filter(t => t > Date.now() - 60000);
+      if (times.length >= (download ? 8 : 18)) throw new ApiError(429, 'RATE_LIMITED', '请求频繁，请稍后重试');
+      mdlBuckets.set(bucket, [...times, Date.now()]);
+      const upstream = await fetch('http://127.0.0.1:18768/' + (download ? 'download' : 'search'), {
+        method: 'POST', body: JSON.stringify(payload), redirect: 'error',
+        headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(download ? 95000 : 16000),
+      }).catch(() => { throw new ApiError(503, 'MUSICDL_OFFLINE', '音源服务暂不可用'); });
+      if (!upstream.ok) {
+        const problem = await upstream.json().catch(() => null);
+        throw new ApiError(upstream.status, 'MUSICDL_ERROR', problem?.message || '获取失败，请重新搜索');
+      }
+      if (!download) return upstream.json();
+      const length = Number(upstream.headers.get('content-length'));
+      if (upstream.headers.get('content-type') !== 'audio/mpeg' || !(length > 0 && length <= MAX_AUDIO_BYTES)) {
+        await upstream.body?.cancel();
+        throw new ApiError(502, 'BAD_AUDIO', '音频文件无效');
+      }
+      return new Response(upstream.body, { headers: {
+        ...headers, 'Content-Type': 'audio/mpeg', 'Content-Length': String(length), 'X-Content-Type-Options': 'nosniff',
+      } });
+    }
     if (path === '/api/cloud/user-data') {
       if (method === 'GET') return get('SELECT configJson,dictionaryJson,updatedAt FROM settings WHERE owner=?', uid)
         || { configJson: null, dictionaryJson: null, updatedAt: null };
@@ -125,6 +164,9 @@ export function localApi(env, db) {
         const ts = Number(body?.updatedAt);
         const updatedAt = String(Number.isFinite(ts) && ts > 0 ? ts : Date.now());
         const prev = songRow(uid, id);
+        if (prev && Number(prev.updatedAt) > Number(updatedAt)) {
+          throw new ApiError(409, 'STALE_SONG', '云端已有更新版本，请先同步');
+        }
         const requested = String(body?.audioPath || '');
         let audioPath = null;
         if (requested === own && get('SELECT 1 FROM audio WHERE path=?', own)) audioPath = own;
@@ -158,6 +200,12 @@ export function localApi(env, db) {
       return { found: false };
     }
     if (path === '/api/cloud/audio') {
+      const checkVersion = id => {
+        const expected = query.get('version');
+        if (expected && songRow(uid, id)?.updatedAt !== expected) {
+          throw new ApiError(409, 'STALE_AUDIO', '歌曲已更新，请同步后再操作音频');
+        }
+      };
       if (method === 'PUT') {
         const type = request.headers.get('content-type') || '';
         const json = type.includes('application/json') ? await readJsonBody(request, MAX_AUDIO_JSON_BYTES) : null;
@@ -167,6 +215,7 @@ export function localApi(env, db) {
         if (!data?.byteLength) throw new ApiError(400, 'BAD_REQUEST', '缺少音频数据');
         const own = 'Songs/' + uid + '/' + id;
         return transaction(db, () => {
+          checkVersion(id);
           run('INSERT INTO audio VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mime=excluded.mime,data=excluded.data',
             own, mime, new Uint8Array(data));
           run('UPDATE songs SET audioPath=? WHERE owner=? AND songId=?', own, uid, id);
@@ -188,6 +237,7 @@ export function localApi(env, db) {
         } });
       }
       if (method === 'DELETE') return transaction(db, () => {
+        checkVersion(id);
         run('UPDATE songs SET audioPath=NULL WHERE owner=? AND songId=?', uid, id);
         removeUnused(audioPath);
         return { ok: true };

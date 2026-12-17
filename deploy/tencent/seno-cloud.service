@@ -12,6 +12,7 @@ StateDirectoryMode=0700
 WorkingDirectory=/opt/se-no/current
 ExecStart=/opt/jp-lyrics/runtime/bin/node deploy/tencent/cloud.mjs
 LoadCredential=jwt:/etc/se-no/jwt
+EnvironmentFile=-/etc/se-no/musicdl.env
 RestrictAddressFamilies=AF_UNIX AF_INET
 IPAddressDeny=any
 IPAddressAllow=localhost

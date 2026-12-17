@@ -80,6 +80,44 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   assert.deepEqual(await call('cloud/audio?songId=abc', 'GET', token), data);
   const bob = { username: 'Bob', password: '12345678' };
   const { token: other } = await call('auth/register', 'POST', '', bob);
+  env.musicdlIds = new Set([uid]);
+  const search = 'cloud/musicdl/search', download = 'cloud/musicdl/download';
+  assert.equal((await call('auth/me', 'GET', token)).user.musicdl, true);
+  assert.equal((await call('auth/me', 'GET', other)).user.musicdl, undefined);
+  await call(search, 'POST', '', { q: 'test' }, 401);
+  await call(search, 'POST', other, { uid, q: 'test' }, 403);
+  await call(download, 'POST', other, { ticket: 'a'.repeat(40) }, 403);
+  await call(download, 'POST', token, { ticket: 'https://example.com' }, 400);
+  await call(search, 'POST', token, { q: '  ' }, 400);
+  await call(search, 'POST', token, { q: 'test' }, 403, 'https://other.invalid');
+  await call(search, 'GET', token, undefined, 405);
+  assert.equal(globalThis.fetch.mock.callCount(), 0);
+  globalThis.fetch.mock.mockImplementation((url, init) => {
+    assert.equal(init.headers.Authorization, undefined);
+    if (url.endsWith('/search')) {
+      assert.deepEqual(JSON.parse(init.body), { q: 'test', uid });
+      return Promise.resolve(Response.json({ results: [] }));
+    }
+    return Promise.resolve(new Response(data, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': data.length } }));
+  });
+  assert.deepEqual(await call(search, 'POST', token, { uid: 'wrong', q: 'test', url: 'bad' }, 200, android), { results: [] });
+  assert.deepEqual(await call(download, 'POST', token, { ticket: 'a'.repeat(40) }), data);
+  assert.equal(globalThis.fetch.mock.callCount(), 2);
+  globalThis.fetch.mock.resetCalls();
+  globalThis.fetch.mock.mockImplementation(() => { throw Error('Unexpected outbound fetch'); });
+  for (let n = 1; n <= 5; n++) {
+    const song = { title: 'temp', updatedAt: 1000 + n, lyricJson: { mark: n } };
+    await call('cloud/songs/round', 'PUT', token, song);
+    const audio = 'cloud/audio?songId=round';
+    const bytes = Buffer.from([n, 4, 5]);
+    await call(audio + '&version=' + song.updatedAt, 'PUT', token, bytes);
+    await call('cloud/songs/round', 'PUT', token, { ...song, updatedAt: 990 }, 409);
+    await call(audio + '&version=990', 'PUT', token, data, 409);
+    await call(audio + '&version=990', 'DELETE', token, undefined, 409);
+    assert.deepEqual(await call(audio, 'GET', token), bytes);
+    assert.equal(JSON.parse((await call('cloud/songs/round', 'GET', token)).lyricJson).mark, n);
+  }
+  await call('cloud/songs/round', 'DELETE', token);
   await call('auth/register', 'POST', '', bob, 409);
   assert.deepEqual((await call('cloud/songs', 'GET', other)).songs, []);
   await call('cloud/songs/abc', 'GET', other, undefined, 404);

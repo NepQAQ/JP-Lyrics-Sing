@@ -1,6 +1,7 @@
 import { $, toast } from './util.js';
 import { state } from './state.js';
 import { api } from './api.js';
+import { privateBlob, usesPrivate } from './musicdl-cache.js';
 import { clearSegment, isPlaying, pause, play, player, seekLyric, setMode, setRate } from './player.js';
 import { SAMPLE_RATE } from './ktv-fingerprint.js';
 
@@ -99,7 +100,7 @@ function match(reference, query, signal) {
 async function start() {
   if (operation) return;
   const song = state.song;
-  if (!song?.audio) return status('请先为当前歌曲上传参考音频，并确保音频已下载到本机。', true);
+  if (!song?.audio && !usesPrivate(song)) return status('请先为当前歌曲上传参考音频，并确保音频已下载到本机。', true);
   if (song.timeline !== 'synced') return status('请先导入或打好带时间的歌词。', true);
   if (player.mode === 'audio' && isPlaying()) return status('请先暂停网站播放的音频，再识别 KTV 的声音。', true);
   if (!navigator.mediaDevices?.getUserMedia) return status('浏览器不支持麦克风，或当前页面不是 HTTPS 安全环境。', true);
@@ -124,7 +125,7 @@ async function start() {
     await cancellable(Promise.all([managedRequest, resumed]), signal);
     check(signal, song);
     status('正在读取参考音频，请稍候…');
-    const rec = await cancellable(api.getAudioBlob(song.id), signal);
+    const rec = await cancellable(usesPrivate(song) ? privateBlob(song.id) : api.getAudioBlob(song.id), signal);
     if (!rec?.blob) throw new Error('本机没有这首歌的音频，请先上传或下载音频。');
     const bytes = await cancellable(rec.blob.arrayBuffer(), signal);
     const decoded = await cancellable(context.decodeAudioData(bytes), signal);

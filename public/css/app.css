@@ -97,6 +97,14 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 svg { width: 18px; height: 18px; flex: none; }
 [hidden] { display: none !important; }
+#dlg-musicdl { width:min(580px,94vw); max-height:85dvh; }
+#dlg-musicdl h3 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#dlg-musicdl form, .mdl-result { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:10px; align-items:center; }
+#dlg-musicdl .dlg-body { display:block; overflow-wrap:anywhere; }
+#dlg-musicdl form { margin-block:10px; }
+.mdl-result { border-top:1px solid var(--border); padding-block:12px; line-height:1.55; }
+.mdl-result a { color:var(--text-2); font-size:12px; }
+#mdl-controls .form-row { flex-wrap:wrap; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .error { color: var(--danger); }

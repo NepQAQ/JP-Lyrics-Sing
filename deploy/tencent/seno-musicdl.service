@@ -1,0 +1,27 @@
+[Unit]
+Description=SE-NO! private Musicdl bridge
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/se-no/current
+ExecStart=/opt/se-no/musicdl-2.14.2/bin/python -B deploy/tencent/musicdl_bridge.py
+Environment=HOME=/tmp
+Environment=PYTHONUTF8=1
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=640M
+TasksMax=48
+CPUQuota=100%
+LimitCORE=0
+Restart=on-failure
+RestartSec=5
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target

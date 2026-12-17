@@ -18,6 +18,7 @@ export function loadConfig(dir = process.env.CREDENTIALS_DIRECTORY) {
     ALLOWED_ORIGINS: [origin, android, 'https://jpop.nepqaq.asia'].join(','),
     JWT_SECRET: readFileSync(`${dir}/jwt`, 'utf8').trim(),
     PBKDF2_ITERATIONS: 600000,
+    musicdlIds: new Set((process.env.SENO_MUSICDL_IDS || '').split(',').filter(Boolean)),
   };
   assertJwtSecret(config.JWT_SECRET);
   return config;

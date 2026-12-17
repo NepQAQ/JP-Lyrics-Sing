@@ -6,6 +6,7 @@ import { $, bus, toast } from './util.js';
 import { api, proxyBase } from './api.js';
 import { authFetch, authToken, authUser, isLoggedIn } from './auth.js';
 import { mergePlaylists } from './playlist-core.js';
+import { privateInfo } from './musicdl-cache.js';
 
 const PUSH_DEBOUNCE_MS = 3000;
 const RETRY_DELAY_MS = 30000;
@@ -367,19 +368,29 @@ async function applyRemoteSongs(remoteSongs) {
     if (!record || typeof record !== 'object') continue;
     const song = { ...record, id: remote.songId };
     song.updatedAt = Number(full.updatedAt) || Number(record.updatedAt) || Date.now();
+    const local = await api.rawSong(song.id);
+    if (Number(local?.updatedAt) > song.updatedAt) continue;
     await api.putSongRaw(song);
     applied.push(remote.songId);
 
     // 音频：本地缺失或尺寸不一致（其它设备更新过）→ 下载缓存（失败不阻断歌词同步）
     if (song.audio && cloudStatus?.audio) {
       const existing = await api.getAudioBlob(remote.songId);
-      const outdated = !!existing && Number(song.audio.size) > 0 && existing.size !== Number(song.audio.size);
+      const sig = audioSig(song);
+      const outdated = !!existing && (audioSig(local) !== sig || (Number(song.audio.size) > 0 && existing.size !== Number(song.audio.size)));
+      // A pulled cloud recording already belongs to this row. Never echo it back
+      // as a fresh upload, even when the old local blob is still being replaced.
+      if (full.audioPath && sig) {
+        const own = full.audioPath === 'Songs/' + authUser()?.id + '/' + song.id;
+        saveAudioSigs({ ...loadAudioSigs(), [song.id]: sig });
+        saveAudioDecisions({ ...loadAudioDecisions(), [song.id]: { sig, choice: own ? 'own' : 'cloud', path: full.audioPath } });
+      }
       if (!existing || outdated) {
         try {
           const blob = await downloadAudio(remote.songId, song.audio.mime, (loaded, total) => {
             bus.emit('cache:progress', { songId: remote.songId, loaded, total });
           });
-          if (blob) {
+          if (blob && audioSig(await api.rawSong(song.id)) === sig) {
             await api.putAudioRaw(remote.songId, blob, song.audio.mime, song.audio.size, song.audio.name);
             bus.emit('cache:changed', { songId: remote.songId });
           }
@@ -618,7 +629,7 @@ async function syncAudioForSong(id, song) {
       clearAudioDecision(id);
       if (cloudStatus?.audio) {
         try {
-          await deleteCloudAudio(id);
+          await deleteCloudAudio(id, song.updatedAt);
         } catch {
           // 清理失败不影响主流程
         }
@@ -644,7 +655,8 @@ async function syncAudioForSong(id, song) {
 
   const record = await api.getAudioBlob(id);
   if (!record?.blob) return; // 本地无音频数据（仅元数据），跳过
-  await putCloudAudio(id, record.blob, song.audio.mime);
+  if (audioSig(await api.rawSong(id)) !== sig || record.blob.size !== Number(song.audio.size)) return;
+  await putCloudAudio(id, record.blob, song.audio.mime, song.updatedAt);
   sigs[id] = sig;
   saveAudioSigs(sigs);
 }
@@ -654,6 +666,7 @@ async function syncAudioForSong(id, song) {
  * 接受 → 引用共享路径并下载到本地（离线可播）；拒绝 → 记住决策不再问。
  */
 async function syncNoAudioSong(id, song) {
+  if (privateInfo(id)) return;
   if (!isLoggedIn() || !cloudStatus?.audio) return;
   if (noAudioAsked.has(id)) return; // 本周期已问过（弹窗被关闭不存决策）
 
@@ -793,8 +806,8 @@ async function pushSongDelete(id) {
 
 // =============================================================== 音频传输
 
-async function putCloudAudio(songId, blob, mime) {
-  const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}&mime=${encodeURIComponent(mime || 'audio/mpeg')}`;
+async function putCloudAudio(songId, blob, mime, version) {
+  const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}&mime=${encodeURIComponent(mime || 'audio/mpeg')}&version=${encodeURIComponent(version || '')}`;
   const response = await fetch(url, {
     method: 'PUT',
     headers: {
@@ -831,8 +844,8 @@ async function downloadAudio(songId, mime, onProgress) {
   return await response.blob();
 }
 
-async function deleteCloudAudio(songId) {
-  const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}`;
+async function deleteCloudAudio(songId, version) {
+  const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}&version=${encodeURIComponent(version || '')}`;
   const response = await fetch(url, {
     method: 'DELETE',
     headers: { Authorization: `Bearer ${authToken()}` },

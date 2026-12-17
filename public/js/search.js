@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { openSong, autoEnrich, marumaruCandidates, applyMarumaru } from './song.js';
 import { parseMarumaruLink } from './mmaru-index.js';
 import { isCreditLine } from './credits.js';
+import { matchImported } from './musicdl.js';
 
 let reqId = 0;
 
@@ -138,6 +139,7 @@ async function commitLyrics({ source, sourceId, title, artist, album, duration, 
   $('#dlg-search').close();
   bus.emit('app:mode','lyrics');
   bus.emit('library:refresh');
+  matchImported(song);
   return song;
 }
 

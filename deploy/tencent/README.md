@@ -9,7 +9,7 @@
 - `seno-music.service` 绑定回环地址的 18766 端口。原私有预览占用 18765，两个服务互不替换。
 - `seno-cloud.service` 使用 `seno` 系统用户，绑定回环地址的 18767 端口。仅允许回环网络。数据库为 `/var/lib/se-no/library.db`，目录权限 0700。用 systemd LoadCredential 读取 `/etc/se-no/jwt`（root 0600，首次用 openssl rand -hex 48 生成，升级时沿用）。运行时无需微软凭据。
 - `http.conf` 为证书验证保留路径，其他 HTTP 请求跳转到 HTTPS。`site.conf` 对应正式的 HTTPS 配置。
-- 首次启用时，服务器上的 `seno-activate.timer` 通过 `seno-activate.service` 调用 `activate.sh`。脚本依赖预先配置的 `seno-stage` 回环测试站和 `seno-tls-check` 拒绝握手站。权威 DNS 和本机解析一致后，使用 Certbot 验证域名并切换站点。正常续期由 `certbot.timer` 和 nginx 重载钩子处理。
+- 首次启用时，服务器上的 `seno-activate.timer` 通过 `seno-activate.service` 调用 `activate.sh`。脚本依赖预先配置的 `seno-stage` 回环测试站和 `seno-tls-check` 拒绝握手站。两台 .asia 上级服务器返回相同委派，且各权威 DNS 解析均正确后，使用 Certbot 验证域名并切换站点。正常续期由 `certbot.timer` 和 nginx 重载钩子处理。
 
 ## DNSPod 切换
 

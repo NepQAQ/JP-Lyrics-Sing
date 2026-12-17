@@ -25,7 +25,23 @@ check_dns() {
 }
 # Serve the old hostnames only after each has moved to this machine.
 # A failing validation on one hostname must not prevent another from starting.
-mapfile -t servers < <(dig nepqaq.asia NS +short +time=4 +tries=1 | sort -u)
+# A recursive resolver can retain the previous delegation for hours. Require
+# matching referrals from two parent nameservers and check every delegated NS.
+zone=nepqaq.asia
+delegation=""
+confirmed=0
+while read -r parent; do
+    [[ "$parent" =~ ^[a-zA-Z0-9.-]+\.$ ]] || continue
+    referral=$(dig "@$parent" "$zone" NS +norecurse +time=3 +tries=1 +noall +authority |
+        awk -v zone="$zone." '$1==zone && $4=="NS"{print tolower($5)}' | sort -u)
+    [[ -n "$referral" ]] || continue
+    [[ -z "$delegation" || "$delegation" == "$referral" ]] || exit 0
+    delegation=$referral
+    confirmed=$((confirmed+1))
+    if (( confirmed == 2 )); then break; fi
+done < <(dig asia. NS +short +time=4 +tries=1 | sort -u)
+(( confirmed == 2 )) || exit 0
+mapfile -t servers <<<"$delegation"
 (( ${#servers[@]} >= 2 )) || exit 0
 for server in "${servers[@]}"; do
     [[ "$server" =~ ^[a-zA-Z0-9.-]+\.$ ]] || exit 0
@@ -33,14 +49,13 @@ done
 activate_host() {
     local host=$1 site=$2 server marker
     if ! test -f "$enabled/$site"; then
-        check_dns "" || return 0
         for server in "${servers[@]}"; do check_dns "$server" || return 0; done
         curl -fsS --max-time 6 http://127.0.0.1:18766/api/health | grep -q '"ok":true'
         curl -fsS --max-time 6 http://127.0.0.1:18767/api/cloud/status | grep -q '"storage":"sqlite"'
         grep -q 'id="site-icp"' /opt/se-no/current/public/index.html
         mkdir -p /var/lib/letsencrypt
         marker=/var/lib/letsencrypt/seno-attempt-$host
-        if test -f "$marker" && test -n "$(find "$marker" -mmin -30)"; then return 0; fi
+        if test -f "$marker" && test -n "$(find "$marker" -mmin -20)"; then return 0; fi
         touch "$marker"
         certbot certonly --webroot -w /var/www/seno-acme -d "$host" --cert-name "$host" --non-interactive \
             --agree-tos --register-unsafely-without-email --keep-until-expiring

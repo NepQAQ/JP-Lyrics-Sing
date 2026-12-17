@@ -1,0 +1,19 @@
+[Unit]
+Description=SE-NO! music API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/se-no/current
+ExecStart=/opt/jp-lyrics/runtime/bin/node deploy/tencent/music.mjs
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

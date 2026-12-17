@@ -13,6 +13,19 @@
 
 ## DNSPod 切换
 
+当前上海站使用一张涵盖三个主机名的证书。首次签发使用 DNS 验证，证书目录为 `/etc/se-no/acme/live/seno-shanghai/`。nginx 使用 `sites-enabled/seno-shanghai`。更新该站时执行以下命令生成配置，保持单独的 HTTP 站点和证书验证路径。此部署停用首次引导的 `seno-activate.timer`。
+
+```sh
+sed -e 's|/etc/letsencrypt/live/www.nepqaq.asia/|/etc/se-no/acme/live/seno-shanghai/|g' \
+    -e 's/server_name www.nepqaq.asia;/server_name www.nepqaq.asia jpop.nepqaq.asia dev.jpop.nepqaq.asia;/' \
+    deploy/tencent/site.conf | sudo tee /etc/nginx/sites-available/seno-shanghai >/dev/null
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+`seno-renew.timer` 每日检查这张证书，接近到期时通过 HTTP 验证尝试续期，不在服务器保存腾讯云 API 密钥。必须确保公网 80 端口的 `/.well-known/acme-challenge/` 可访问。备案拦截会阻止 HTTP 验证。解除后，使用 `sudo certbot renew --dry-run --config-dir /etc/se-no/acme --work-dir /var/lib/se-no-acme --logs-dir /var/log/se-no-acme --cert-name seno-shanghai --webroot -w /var/www/seno-acme --preferred-challenges http` 复测。如果 HTTP 验证仍不可用，到期前使用 DNS 验证续期，更新后检查 nginx 配置并重载。
+
+### 首次使用分域名证书的备选流程
+
 先核对原服务商的记录，在 DNSPod 预置 `www`、`jpop` 和 `dev.jpop` 三个主机名的 A 记录，指向上海主机。核对其他业务的解析记录和 DNSSEC，再修改域名注册商的权威服务器。不要复制原代理的出口 IP。激活程序根据当前 NS 查询各权威服务器，要求对应域名只有指定的 IPv4 地址并且没有 AAAA 记录。先启用 www，再为另外两个入口分别申请证书。三个入口共用上海数据库，保留浏览器各自的本地存储。老版 Android 在 dev.jpop 请求的 dataverse 和 sharepoint 字段仅用于功能检测，实际存储以 storage 为准。
 
 ## 一次性导入

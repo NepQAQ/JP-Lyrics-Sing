@@ -1,0 +1,13 @@
+[Unit]
+Description=Renew the shared SE-NO! HTTPS certificate via webroot
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/certbot certonly --non-interactive --keep-until-expiring \
+    --config-dir /etc/se-no/acme --work-dir /var/lib/se-no-acme --logs-dir /var/log/se-no-acme \
+    --cert-name seno-shanghai --webroot -w /var/www/seno-acme --preferred-challenges http \
+    -d www.nepqaq.asia -d jpop.nepqaq.asia -d dev.jpop.nepqaq.asia \
+    --deploy-hook /etc/letsencrypt/renewal-hooks/deploy/seno-reload

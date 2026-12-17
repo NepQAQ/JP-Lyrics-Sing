@@ -1,11 +1,11 @@
-// Same read-only music API as the Worker. nginx serves the site and handles accounts.
+// Read-only music API. Account requests use a separate loopback service.
 import { createServer } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import worker from '../../worker/src/index.js';
 
 const origin = 'https://www.nepqaq.asia';
-const env = { ALLOWED_ORIGINS: origin };
+const env = { ALLOWED_ORIGINS: origin + ',https://dev.jpop.nepqaq.asia' };
 createServer(async (req, res) => {
   try {
     if (!req.url.startsWith('/api/')) return res.writeHead(404).end();

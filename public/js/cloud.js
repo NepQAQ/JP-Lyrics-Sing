@@ -13,7 +13,7 @@ const AUDIO_SIG_PREFIX = 'jls-cloud-audio-sig';
 const AUDIO_DECISION_PREFIX = 'jls-cloud-audio-decision';
 const BACKLOG_DECLINED_PREFIX = 'jls-cloud-backlog-declined';
 
-let cloudStatus = null; // { dataverse, auth, sharepoint } | null
+let cloudStatus = null; // { sync, auth, audio } | null
 let statusPromise = null;
 let pulling = false;
 let pushing = false;
@@ -239,7 +239,11 @@ function fetchStatus() {
     .then((data) => {
       // 仅成功响应覆盖已知状态；失败/无效响应保留旧值（首次加载失败则保持 null = 未配置），
       // 避免离线时把已知配置清空导致「立即同步」静默无动作
-      if (data?.cloud) cloudStatus = data.cloud;
+      if (data?.cloud) {
+        // Older Workers advertise the same capabilities under their provider names.
+        const c = data.cloud;
+        cloudStatus = { ...c, sync: c.sync ?? c.dataverse, audio: c.audio ?? c.sharepoint };
+      }
       return cloudStatus;
     })
     .catch(() => cloudStatus)
@@ -269,7 +273,7 @@ async function pullAndMerge() {
   updateStatusUI();
   try {
     const status = await ensureStatus();
-    if (!status?.dataverse) return;
+    if (!status?.sync) return;
 
     const [userData, list, localSongs] = await Promise.all([
       authFetch('/api/cloud/user-data'),
@@ -367,7 +371,7 @@ async function applyRemoteSongs(remoteSongs) {
     applied.push(remote.songId);
 
     // 音频：本地缺失或尺寸不一致（其它设备更新过）→ 下载缓存（失败不阻断歌词同步）
-    if (song.audio && cloudStatus?.sharepoint) {
+    if (song.audio && cloudStatus?.audio) {
       const existing = await api.getAudioBlob(remote.songId);
       const outdated = !!existing && Number(song.audio.size) > 0 && existing.size !== Number(song.audio.size);
       if (!existing || outdated) {
@@ -391,7 +395,7 @@ async function applyRemoteSongs(remoteSongs) {
 
 /** 补齐本地缺失 / 过期的音频缓存（「立即同步」时调用）。 */
 async function downloadMissingAudio() {
-  if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
+  if (!isLoggedIn() || !cloudStatus?.audio) return 0;
   const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
@@ -423,7 +427,7 @@ async function downloadMissingAudio() {
  * 统一走 syncAudioForSong 的查重决策流程（命中其他用户副本时弹窗询问）。
  */
 async function uploadMissingAudio() {
-  if (!isLoggedIn() || !cloudStatus?.sharepoint) return 0;
+  if (!isLoggedIn() || !cloudStatus?.audio) return 0;
   const songs = await api.cloudCatalog();
   const ids = songsNeedingAudioUpload(songs, loadAudioSigs());
   const byId = new Map((songs || []).filter((s) => s?.id).map((s) => [s.id, s]));
@@ -500,7 +504,7 @@ async function flushPushes() {
     return;
   }
   const status = await ensureStatus();
-  if (!status?.dataverse) {
+  if (!status?.sync) {
     pushQueue.clear();
     return;
   }
@@ -612,7 +616,7 @@ async function syncAudioForSong(id, song) {
       delete sigs[id];
       saveAudioSigs(sigs);
       clearAudioDecision(id);
-      if (cloudStatus?.sharepoint) {
+      if (cloudStatus?.audio) {
         try {
           await deleteCloudAudio(id);
         } catch {
@@ -626,7 +630,7 @@ async function syncAudioForSong(id, song) {
     return;
   }
 
-  if (sigs[id] === sig || !cloudStatus?.sharepoint) return;
+  if (sigs[id] === sig || !cloudStatus?.audio) return;
 
   const choice = await resolveAudioDecision(id, song, sig);
   if (choice === 'cloud') {
@@ -650,7 +654,7 @@ async function syncAudioForSong(id, song) {
  * 接受 → 引用共享路径并下载到本地（离线可播）；拒绝 → 记住决策不再问。
  */
 async function syncNoAudioSong(id, song) {
-  if (!isLoggedIn() || !cloudStatus?.sharepoint) return;
+  if (!isLoggedIn() || !cloudStatus?.audio) return;
   if (noAudioAsked.has(id)) return; // 本周期已问过（弹窗被关闭不存决策）
 
   const key = noAudioDecisionKey(song?.title, song?.artist);
@@ -850,7 +854,7 @@ async function assertOk(response, fallback) {
 
 /** 曲库缓存徽章的显示条件：已登录且云端音频（SharePoint）可用。 */
 export function cloudAudioReady() {
-  return isLoggedIn() && !!cloudStatus?.sharepoint;
+  return isLoggedIn() && !!cloudStatus?.audio;
 }
 
 /**
@@ -1034,13 +1038,13 @@ function confirmUploadBacklog(count) {
 
 function updateStatusUI() {
   const btn = $('#btn-cloud-status');
-  const show = isLoggedIn() && Boolean(cloudStatus?.dataverse);
+  const show = isLoggedIn() && Boolean(cloudStatus?.sync);
   if (btn) {
     btn.hidden = !show;
     if (show) {
       btn.classList.toggle('busy', pulling || pushing);
       btn.classList.toggle('error', Boolean(lastError));
-      const audioNote = cloudStatus?.sharepoint ? '' : '；音频未配置云端存储，仅本地';
+      const audioNote = cloudStatus?.audio ? '' : '；音频未配置云端存储，仅本地';
       if (lastError) btn.title = `云同步出错：${lastError.message || lastError}`;
       else if (pulling || pushing) btn.title = '云同步进行中…';
       else btn.title = `云同步已就绪${audioNote}`;
@@ -1055,7 +1059,7 @@ function updateStatusUI() {
     } else if (pulling || pushing) {
       stateEl.textContent = '同步中…';
     } else {
-      stateEl.textContent = cloudStatus?.sharepoint ? '已同步' : '已同步（音频仅本地）';
+      stateEl.textContent = cloudStatus?.audio ? '已同步' : '已同步（音频仅本地）';
     }
   }
 }

@@ -1,17 +1,27 @@
 # SE-NO! 上海站点
 
-`www.nepqaq.asia` 的 HTTPS 入口由 nginx 提供。网页和音乐查询使用本机文件和服务。账号、云端歌曲和音频通过 HTTPS 转到 `jpop.nepqaq.asia`，仍依赖原 Worker、Dataverse 和 SharePoint。请保留该域名及原 Worker 的密钥和绑定。
+`www.nepqaq.asia` 使用仅 DNS 的 A 记录直连上海 nginx。静态网页、音乐查询、登录和同步服务在服务器本机运行。SQLite 保存账号、设置、单词本、歌曲、批注和音频。音乐搜索仍需访问网易云等外部内容源。原 Worker 和微软库与上海站独立，迁移后两边的写入不会自动合并。
 
 ## 服务器布局
 
 - `/opt/se-no/current` 指向 `/opt/se-no/releases/` 下的当前发布目录。发布包包含 `public/`、`worker/src/`、`deploy/tencent/` 和许可文件。只将 `public/` 作为站点根目录。
 - 在全新的发布目录上用服务器的 Node.js 24 执行 `node deploy/tencent/prepare.mjs /opt/se-no/releases/<版本>`，将备案链接写入上海站首页。
 - `seno-music.service` 绑定回环地址的 18766 端口。原私有预览占用 18765，两个服务互不替换。
+- `seno-cloud.service` 使用 `seno` 系统用户，绑定回环地址的 18767 端口。仅允许回环网络。数据库为 `/var/lib/se-no/library.db`，目录权限 0700。用 systemd LoadCredential 读取 `/etc/se-no/jwt`（root 0600，首次用 openssl rand -hex 48 生成，升级时沿用）。运行时无需微软凭据。
 - `http.conf` 为证书验证保留路径，其他 HTTP 请求跳转到 HTTPS。`site.conf` 对应正式的 HTTPS 配置。
 - 首次启用时，服务器上的 `seno-activate.timer` 调用 `activate.sh`。脚本依赖预先配置的 `seno-stage` 回环测试站和 `seno-tls-check` 拒绝握手站。权威 DNS 和本机解析一致后，使用 Certbot 验证域名并切换站点。正常续期由 `certbot.timer` 和 nginx 重载钩子处理。
 
+## 一次性导入
+
+1. 确认旧站和旧客户端已同步，停止在旧站写入。仅在迁移期间配置 root 专用的 `/etc/se-no/config.json`（生产环境的 Dataverse 标识与地址、SharePoint 站点和文档库 ID）和 `/etc/se-no/dataverse`（临时应用密钥）。禁止把备份和密钥放入仓库或网页目录。
+2. 在发布目录执行 `sudo python3 deploy/tencent/export.py /var/backups/se-no/import-01`。只读导出三个数据表及 Songs 下所有文件，核对长度与 QuickXorHash。重跑需用新的目录名，已校验的文件可复用。核对 missing 为零。
+3. 用服务器 Node.js 24 执行 `sudo /opt/jp-lyrics/runtime/bin/node deploy/tencent/store.mjs /var/backups/se-no/import-01/snapshot.json /var/backups/se-no/import-01/library.db`。目标必须不存在。导入后检查条数、外键、完整性及音频 SHA-256 回读校验。失败时保留原库，检查失败原因，再导入新的暂存文件。
+4. 首次上线时把已验证的数据库安装到尚无数据库的状态目录，属主 seno，权限 0600。启动登录和音乐服务，验证后启用 nginx 配置。移除迁移专用密钥，保留旧站凭据。不要在运行中的 SQLite 数据库上覆盖文件。
+
 ## 更新和回滚
 
-Git 推送不会自动替换上海服务器上的文件。后续发布前执行 `npm run build` 和 `npm test`，上传全新目录并运行上述准备脚本。保存当前符号链接目标，原子替换 `current` 后重启 `seno-music`。如果 nginx 配置有变化，先执行 `nginx -t`，通过后重载。验证首页备案链接、`/api/health`、`/api/search?q=Lemon` 和 `/api/cloud/status`。回滚时恢复原符号链接并重启音乐服务。
+Git 推送不会自动替换上海服务器上的文件。发布前执行 `npm run build` 和 `npm test`，上传全新目录并运行上述准备脚本。保存当前符号链接目标，原子替换 `current` 后重启 `seno-music` 和 `seno-cloud`。如果 nginx 配置有变化，先执行 `nginx -t`，通过后重载。验证首页备案链接、`/api/health`、`/api/search?q=Lemon` 和 `/api/cloud/status`（storage 为 sqlite）。代码回滚时恢复兼容当前数据库的发布目录和配置，再重启服务。
+
+`seno-backup.timer` 每天 04:10 用 SQLite 在线备份接口生成本机备份，校验后在 `/var/backups/se-no/daily` 保留最近七个备份日。该目录与站点共用一块磁盘。恢复前停掉云同步服务，保存当前库及其 WAL 和 SHM 文件，再将校验过的备份放入空的状态目录并恢复属主和权限。
 
 浏览器本地存储按域名隔离。切换前，请在原站同步或导出本地内容。进入新站后用原账号登录。

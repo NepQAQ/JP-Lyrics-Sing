@@ -32,6 +32,13 @@ const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const USERNAME_RE = /^[\p{L}\p{N}_.-]{3,32}$/u;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// The self-hosted API uses the same validation, limits and response shapes.
+export {
+  USERNAME_RE, EMAIL_RE, MAX_JSON_BYTES, MAX_AUDIO_BYTES, MAX_AUDIO_JSON_BYTES,
+  readJsonBody, readBytesBody, base64ToBytes, stringifyField, parseJsonSafe,
+  clampStr, assertSongId, lookupKey,
+};
+
 // 登录失败限速：用户名|IP，10 次 / 15 分钟（Worker 实例级内存 Map，尽力而为）
 const loginLimiter = createLoginLimiter();
 // 注册限速：仅按 IP，防止刷注册消耗 PBKDF2 CPU

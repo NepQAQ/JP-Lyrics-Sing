@@ -1,0 +1,7 @@
+[Unit]
+Description=Daily verified SE-NO! database backup
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=yes
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,212 @@
+import { randomUUID } from 'node:crypto';
+import { ApiError, CLOUD_CORS, corsHeaders, errorResponse, jsonResponse } from '../../worker/src/http.js';
+import {
+  createLoginLimiter, requireUser, clientIp, createPasswordRecord, verifyPassword, issueUserToken,
+} from '../../worker/src/auth.js';
+import {
+  USERNAME_RE, EMAIL_RE, MAX_JSON_BYTES, MAX_AUDIO_BYTES, MAX_AUDIO_JSON_BYTES,
+  readJsonBody, readBytesBody, base64ToBytes, stringifyField, parseJsonSafe,
+  clampStr, assertSongId, lookupKey,
+} from '../../worker/src/cloud.js';
+import { nameKey, transaction } from './store.mjs';
+
+function field(value, limit = 1048576) {
+  const text = stringifyField(value);
+  if (text.length > limit) throw new ApiError(413, 'PAYLOAD_TOO_LARGE', '内容过大');
+  return text;
+}
+
+function songId(value) {
+  const id = assertSongId(value);
+  if (id.includes('/') || id.includes('\\') || id === '.' || id === '..') {
+    throw new ApiError(400, 'BAD_REQUEST', '无效的歌曲 ID');
+  }
+  return id;
+}
+
+function audioType(value) {
+  return /^audio\/[\w.+-]+$/i.test(value) ? value : 'application/octet-stream';
+}
+
+function enforceLimit(limiter, key) {
+  const limit = limiter.check(key);
+  if (!limit.allowed) throw new ApiError(429, 'RATE_LIMITED', '尝试过于频繁，请稍后再试', {
+    'Retry-After': String(limit.retryAfterSeconds),
+  });
+}
+
+export function localApi(env, db) {
+  const login = createLoginLimiter();
+  const register = createLoginLimiter();
+  const get = (sql, ...args) => db.prepare(sql).get(...args);
+  const run = (sql, ...args) => db.prepare(sql).run(...args);
+  const summary = 'songId,title,artist,badges,audioPath,updatedAt';
+  const songRow = (uid, id) => get('SELECT ' + summary + ',lyricJson FROM songs WHERE owner=? AND songId=?', uid, id);
+  const describe = row => ({ ...row, badges: parseJsonSafe(row.badges) });
+  const removeUnused = path => run('DELETE FROM audio WHERE path=? AND NOT EXISTS (SELECT 1 FROM songs WHERE audioPath=?)', path, path);
+
+  async function authenticate(request, signup) {
+    const body = await readJsonBody(request, 16384);
+    const username = String(body?.username ?? '').trim();
+    const password = String(body?.password ?? '');
+    const email = String(body?.email || '').trim() || null;
+    const key = nameKey(username);
+    const ip = clientIp(request);
+    const bucket = signup ? ip : key + '|' + ip;
+    const limiter = signup ? register : login;
+    enforceLimit(limiter, bucket);
+    limiter.record(bucket);
+    let user;
+    if (signup) {
+      if (!USERNAME_RE.test(username) || password.length < 8 || password.length > 128 ||
+          (email && (email.length > 254 || !EMAIL_RE.test(email)))) {
+        throw new ApiError(400, 'BAD_REQUEST', '请检查用户名、密码长度（8–128 位）和邮箱格式');
+      }
+      const record = await createPasswordRecord(password, env);
+      user = { id: randomUUID(), username, email };
+      const inserted = run('INSERT INTO users VALUES (?,?,?,?,?,?,?) ON CONFLICT(nameKey) DO NOTHING',
+        user.id, username, key, email, record.salt, record.hash, record.iterations);
+      if (!inserted.changes) throw new ApiError(409, 'USERNAME_TAKEN', '用户名已被占用');
+    } else {
+      const row = get('SELECT * FROM users WHERE nameKey=?', key);
+      if (!row || !await verifyPassword(password, row.salt, row.iterations, row.hash)) {
+        throw new ApiError(401, 'BAD_CREDENTIALS', '用户名或密码错误');
+      }
+      user = { id: row.id, username: row.username, email: row.email };
+      if (row.iterations < env.PBKDF2_ITERATIONS) {
+        const next = await createPasswordRecord(password, env);
+        run('UPDATE users SET salt=?,hash=?,iterations=? WHERE id=? AND hash=?',
+          next.salt, next.hash, next.iterations, user.id, row.hash);
+      }
+    }
+    limiter.reset(bucket);
+    return { user, token: await issueUserToken(user, env) };
+  }
+
+  async function route(request, url, headers) {
+    const path = url.pathname.replace(/\/+$/, '');
+    const method = request.method;
+    if (path === '/api/cloud/status' && method === 'GET') {
+      return { cloud: { auth: true, sync: true, audio: true, storage: 'sqlite' } };
+    }
+    if (method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
+      return authenticate(request, path.endsWith('/register'));
+    }
+    const { uid } = await requireUser(request, env);
+    const user = get('SELECT id,username,email FROM users WHERE id=?', uid);
+    if (!user) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在');
+    if (path === '/api/auth/me' && method === 'GET') return { user };
+    if (path === '/api/cloud/user-data') {
+      if (method === 'GET') return get('SELECT configJson,dictionaryJson,updatedAt FROM settings WHERE owner=?', uid)
+        || { configJson: null, dictionaryJson: null, updatedAt: null };
+      if (method === 'PUT') {
+        const body = await readJsonBody(request, MAX_JSON_BYTES);
+        const updatedAt = String(Date.now());
+        run('INSERT OR REPLACE INTO settings VALUES (?,?,?,?)', uid, field(body?.configJson), field(body?.dictionaryJson), updatedAt);
+        return { ok: true, updatedAt };
+      }
+    }
+    if (path === '/api/cloud/songs' && method === 'GET') {
+      return { songs: db.prepare('SELECT ' + summary + ' FROM songs WHERE owner=? ORDER BY CAST(updatedAt AS INTEGER) DESC')
+        .all(uid).map(describe) };
+    }
+    if (path.startsWith('/api/cloud/songs/')) {
+      let decoded;
+      try { decoded = decodeURIComponent(path.slice('/api/cloud/songs/'.length)); }
+      catch { throw new ApiError(400, 'BAD_REQUEST', '无效歌曲 ID'); }
+      const id = songId(decoded);
+      const own = 'Songs/' + uid + '/' + id;
+      if (method === 'PUT') {
+        const body = await readJsonBody(request, MAX_JSON_BYTES);
+        const title = clampStr(body?.title, 200);
+        const artist = clampStr(body?.artist, 200);
+        const ts = Number(body?.updatedAt);
+        const updatedAt = String(Number.isFinite(ts) && ts > 0 ? ts : Date.now());
+        const prev = songRow(uid, id);
+        const requested = String(body?.audioPath || '');
+        let audioPath = null;
+        if (requested === own && get('SELECT 1 FROM audio WHERE path=?', own)) audioPath = own;
+        else if (requested && requested === prev?.audioPath) audioPath = requested;
+        else if (requested && lookupKey(title, artist)) {
+          const refs = db.prepare('SELECT title,artist FROM songs WHERE audioPath=? AND owner<>?').all(requested, uid);
+          if (refs.some(r => lookupKey(r.title, r.artist) === lookupKey(title, artist))) audioPath = requested;
+        }
+        run('INSERT OR REPLACE INTO songs VALUES (?,?,?,?,?,?,?,?)',
+          uid, id, title, artist, field(body?.badges, 65536), field(body?.lyricJson), audioPath, updatedAt);
+        return { ok: true, updatedAt };
+      }
+      const row = songRow(uid, id);
+      if (!row) throw new ApiError(404, 'SONG_NOT_FOUND', '云端不存在该歌曲');
+      if (method === 'GET') return describe(row);
+      if (method === 'DELETE') return transaction(db, () => {
+        run('DELETE FROM songs WHERE owner=? AND songId=?', uid, id);
+        removeUnused(row.audioPath || own);
+        return { ok: true };
+      });
+    }
+    const query = url.searchParams;
+    if (path === '/api/cloud/audio/lookup' && method === 'GET') {
+      const key = lookupKey(query.get('title'), query.get('artist'));
+      if (key) {
+        const rows = db.prepare('SELECT title,artist,audioPath FROM songs WHERE owner<>? AND audioPath IS NOT NULL');
+        for (const row of rows.iterate(uid)) {
+          if (lookupKey(row.title, row.artist) === key) return { found: true, ...row };
+        }
+      }
+      return { found: false };
+    }
+    if (path === '/api/cloud/audio') {
+      if (method === 'PUT') {
+        const type = request.headers.get('content-type') || '';
+        const json = type.includes('application/json') ? await readJsonBody(request, MAX_AUDIO_JSON_BYTES) : null;
+        const id = songId(json ? json.songId : query.get('songId'));
+        const mime = audioType(json ? json.mime : query.get('mime') || type);
+        const data = json ? base64ToBytes(json.data) : await readBytesBody(request, MAX_AUDIO_BYTES);
+        if (!data?.byteLength) throw new ApiError(400, 'BAD_REQUEST', '缺少音频数据');
+        const own = 'Songs/' + uid + '/' + id;
+        return transaction(db, () => {
+          run('INSERT INTO audio VALUES (?,?,?) ON CONFLICT(path) DO UPDATE SET mime=excluded.mime,data=excluded.data',
+            own, mime, new Uint8Array(data));
+          run('UPDATE songs SET audioPath=? WHERE owner=? AND songId=?', own, uid, id);
+          return { ok: true, path: own };
+        });
+      }
+      const id = songId(query.get('songId'));
+      const own = 'Songs/' + uid + '/' + id;
+      const row = songRow(uid, id);
+      const audioPath = row?.audioPath || own;
+      if (method === 'GET') {
+        const audio = row?.audioPath
+          ? get('SELECT data,mime FROM audio WHERE path=?', audioPath)
+          : get('SELECT data,mime FROM audio WHERE path=? AND NOT EXISTS (SELECT 1 FROM songs WHERE audioPath=?)', own, own);
+        if (!audio) throw new ApiError(404, 'AUDIO_NOT_FOUND', '云端不存在该音频文件');
+        return new Response(audio.data, { headers: {
+          ...headers, 'Content-Type': audioType(query.get('mime') || parseJsonSafe(row?.badges)?.audio?.mime || audio.mime),
+          'X-Content-Type-Options': 'nosniff',
+        } });
+      }
+      if (method === 'DELETE') return transaction(db, () => {
+        run('UPDATE songs SET audioPath=NULL WHERE owner=? AND songId=?', uid, id);
+        removeUnused(audioPath);
+        return { ok: true };
+      });
+    }
+    throw new ApiError(404, 'NOT_FOUND', '云同步接口不存在');
+  }
+
+  return async (request, url) => {
+    const opts = { request, env, cors: CLOUD_CORS };
+    try {
+      const origin = request.headers.get('Origin');
+      if (origin && !env.ALLOWED_ORIGINS.split(',').includes(origin)) {
+        throw new ApiError(403, 'ORIGIN_NOT_ALLOWED', '来源未授权');
+      }
+      const headers = corsHeaders(request, env, CLOUD_CORS);
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      const result = await route(request, url, headers);
+      return result instanceof Response ? result : jsonResponse(result, opts);
+    } catch (err) {
+      return errorResponse(err, request, env, { cors: CLOUD_CORS, internalMessage: '云同步服务暂时不可用' });
+    }
+  };
+}

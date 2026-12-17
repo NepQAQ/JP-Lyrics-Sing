@@ -1,0 +1,10 @@
+[Unit]
+Description=Back up the local SE-NO! library
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/se-no/current/deploy/tencent/backup.py
+PrivateNetwork=yes
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

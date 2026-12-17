@@ -1,0 +1,27 @@
+[Unit]
+Description=SE-NO! local account and library service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=seno
+Group=seno
+UMask=0077
+StateDirectory=se-no
+StateDirectoryMode=0700
+WorkingDirectory=/opt/se-no/current
+ExecStart=/opt/jp-lyrics/runtime/bin/node deploy/tencent/cloud.mjs
+LoadCredential=jwt:/etc/se-no/jwt
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

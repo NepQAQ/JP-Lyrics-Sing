@@ -3,3 +3,8 @@ node_modules/
 .dev.vars
 .env
 *.log
+*.db
+*.db-wal
+*.db-shm
+snapshot.json
+deploy/tencent/__pycache__/

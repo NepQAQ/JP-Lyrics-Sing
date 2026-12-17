@@ -4,7 +4,8 @@
 // UI 刷新经 bus 事件交给 main.js（cloud:songs-applied / cloud:config-applied / cloud:dict-applied）。
 import { $, bus, toast } from './util.js';
 import { api, proxyBase } from './api.js';
-import { authFetch, authToken, authUser, isLoggedIn } from './auth.js';
+import { readAudio } from './download-progress.js';
+import { authFetch, authSession, authToken, authUser, isLoggedIn } from './auth.js';
 import { mergePlaylists } from './playlist-core.js';
 import { privateInfo } from './musicdl-cache.js';
 
@@ -187,6 +188,8 @@ export function init() {
   fetchStatus();
 
   bus.on('auth:changed', ({ user }) => {
+    for (const job of audioJobs.values()) job.controller.abort();
+    audioJobs.clear();
     pushQueue.clear();
     lastError = null;
     noAudioAsked.clear();
@@ -214,7 +217,7 @@ export function init() {
       await fetchStatus();
       await flushPushes().catch(() => {});
       await pullAndMerge().catch(() => {});
-      const downloaded = await downloadMissingAudio().catch(() => 0);
+      const downloaded = await cacheAllAudio().catch(() => 0);
       const uploaded = await uploadMissingAudio().catch(() => 0);
       if (downloaded || uploaded) {
         const parts = [];
@@ -387,48 +390,14 @@ async function applyRemoteSongs(remoteSongs) {
       }
       if (!existing || outdated) {
         try {
-          const blob = await downloadAudio(remote.songId, song.audio.mime, (loaded, total) => {
-            bus.emit('cache:progress', { songId: remote.songId, loaded, total });
-          });
-          if (blob && audioSig(await api.rawSong(song.id)) === sig) {
-            await api.putAudioRaw(remote.songId, blob, song.audio.mime, song.audio.size, song.audio.name);
-            bus.emit('cache:changed', { songId: remote.songId });
-          }
-        } catch (err) {
-          bus.emit('cache:error', { songId: remote.songId, error: err });
-          // 音频下载失败，下次「立即同步」会重试
+          await cacheSongAudio(song.id, song);
+        } catch {
+          // 单曲失败不阻断歌词同步，可从曲库重试。
         }
       }
     }
   }
   return applied;
-}
-
-/** 补齐本地缺失 / 过期的音频缓存（「立即同步」时调用）。 */
-async function downloadMissingAudio() {
-  if (!isLoggedIn() || !cloudStatus?.audio) return 0;
-  const songs = await api.cloudCatalog();
-  let count = 0;
-  for (const song of songs) {
-    if (!song.audio) continue;
-    const existing = await api.getAudioBlob(song.id);
-    const outdated = !!existing && Number(song.audio.size) > 0 && existing.size !== Number(song.audio.size);
-    if (existing && !outdated) continue;
-    try {
-      const blob = await downloadAudio(song.id, song.audio.mime, (loaded, total) => {
-        bus.emit('cache:progress', { songId: song.id, loaded, total });
-      });
-      if (blob) {
-        await api.putAudioRaw(song.id, blob, song.audio.mime, song.audio.size, song.audio.name);
-        bus.emit('cache:changed', { songId: song.id });
-        count++;
-      }
-    } catch (err) {
-      bus.emit('cache:error', { songId: song.id, error: err });
-      // 单曲失败跳过
-    }
-  }
-  return count;
 }
 
 /**
@@ -819,29 +788,14 @@ async function putCloudAudio(songId, blob, mime, version) {
   await assertOk(response, '音频上传失败');
 }
 
-async function downloadAudio(songId, mime, onProgress) {
+async function downloadAudio(songId, mime, onProgress, expected, signal) {
   const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}&mime=${encodeURIComponent(mime || '')}`;
   const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${authToken()}` },
+    headers: { Authorization: `Bearer ${authToken()}` }, signal,
   });
-  if (response.status === 404) return null; // 云端无此音频
+  if (response.status === 404) return null;
   await assertOk(response, '音频下载失败');
-  // 流式读取带进度（Content-Length 缺失时 total=0，UI 显示不确定进度）
-  if (onProgress && response.body?.getReader) {
-    const total = Number(response.headers.get('Content-Length')) || 0;
-    const reader = response.body.getReader();
-    const chunks = [];
-    let loaded = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      loaded += value.length;
-      onProgress(loaded, total);
-    }
-    return new Blob(chunks);
-  }
-  return await response.blob();
+  return readAudio(response, onProgress, expected);
 }
 
 async function deleteCloudAudio(songId, version) {
@@ -870,36 +824,67 @@ export function cloudAudioReady() {
   return isLoggedIn() && !!cloudStatus?.audio;
 }
 
-/**
- * 下载单曲音频到本设备 IndexedDB（带进度）。进度与完成经 bus 广播：
- * cache:progress { songId, loaded, total } / cache:changed { songId } / cache:error { songId, error }。
- * songRecord 可传 api.cloudCatalog() 的摘要记录避免批量时重复读库。
- */
+// 同一会话、同一音频的手动下载和同步共用一个任务。旧任务不能覆盖用户刚换的音频。
+const audioJobs = new Map();
+
 export async function cacheSongAudio(id, songRecord) {
-  if (!cloudAudioReady()) throw new Error('云同步未配置');
-  const song = songRecord || await api.rawSong(id);
-  if (!song?.audio) throw new Error('该歌曲没有云端音频');
-  const blob = await downloadAudio(id, song.audio.mime, (loaded, total) => {
-    bus.emit('cache:progress', { songId: id, loaded, total });
-  });
-  if (!blob) throw new Error('云端没有这首歌曲的音频');
-  await api.putAudioRaw(id, blob, song.audio.mime, song.audio.size, song.audio.name);
-  bus.emit('cache:changed', { songId: id });
+  const session = authSession();
+  let song;
+  try {
+    if (!cloudAudioReady()) throw new Error('云同步未配置');
+    song = songRecord || await api.rawSong(id);
+    if (!song?.audio) throw new Error('该歌曲没有云端音频');
+  } catch (error) {
+    bus.emit('cache:error', { songId: id, error });
+    throw error;
+  }
+  if (authSession() !== session) return false;
+  const sig = audioSig(song);
+  const prior = audioJobs.get(id);
+  if (prior && prior.session === session && prior.sig === sig) return prior.promise;
+  prior?.controller.abort();
+  const job = { session, sig, controller: new AbortController() };
+  audioJobs.set(id, job);
+  const current = () => audioJobs.get(id) === job && authSession() === session;
+  const progress = (loaded, total) => {
+    if (current()) bus.emit('cache:progress', { songId: id, loaded, total });
+  };
+  job.promise = (async () => {
+    try {
+      progress(0, song.audio.size);
+      const blob = await downloadAudio(id, song.audio.mime, progress, song.audio.size, job.controller.signal);
+      if (!blob) throw new Error('云端没有这首歌曲的音频');
+      const fresh = await api.rawSong(id);
+      if (!current()) return false;
+      if (audioSig(fresh) !== sig) throw new Error('音频已更改，已取消旧下载');
+      await api.putAudioRaw(id, blob, song.audio.mime, blob.size, song.audio.name);
+      if (current()) bus.emit('cache:changed', { songId: id, size: blob.size });
+      return true;
+    } catch (error) {
+      if (!current()) return false;
+      bus.emit('cache:error', { songId: id, error });
+      throw error;
+    } finally {
+      if (audioJobs.get(id) === job) audioJobs.delete(id);
+    }
+  })();
+  return job.promise;
 }
 
 /** 全部下载：补齐缺失与过期的本设备缓存（顺序执行），返回处理数量。 */
 export async function cacheAllAudio() {
   if (!cloudAudioReady()) return 0;
+  const session = authSession();
   const songs = await api.cloudCatalog();
   let count = 0;
   for (const song of songs) {
     if (!song?.audio) continue;
     const existing = await api.getAudioBlob(song.id);
     const outdated = !!existing && Number(song.audio.size) > 0 && existing.size !== Number(song.audio.size);
+    if (authSession() !== session) break;
     if (existing && !outdated) continue;
     try {
-      await cacheSongAudio(song.id, song);
-      count++;
+      if (await cacheSongAudio(song.id, song)) count++;
     } catch {
       // 单曲失败跳过（cache:error 已提示）
     }
@@ -910,7 +895,7 @@ export async function cacheAllAudio() {
 /** 清除单曲的本设备缓存（云端文件不受影响，下次同步可重新下载）。 */
 export async function removeSongAudioCache(id) {
   await api.removeAudioBlob(id);
-  bus.emit('cache:changed', { songId: id });
+  bus.emit('cache:changed', { songId: id, size: 0 });
 }
 
 // =============================================================== 音频签名（上传一次）

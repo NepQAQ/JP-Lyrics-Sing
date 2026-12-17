@@ -24,6 +24,7 @@ POOL = ThreadPoolExecutor(6)
 SLOTS = BoundedSemaphore(3)
 LOCK = Lock()
 TICKETS = {}
+ACTIVE = {}
 
 
 def safe(url, host, prefix):
@@ -133,6 +134,7 @@ class LimitedClient(BaseMusicClient):
             response.close()
             raise ValueError('download')
         stream = response.iter_content
+        length = 0 if response.headers.get('Content-Encoding') else int(response.headers.get('Content-Length', 0))
 
         def limited(**kw):
             total = 0
@@ -142,16 +144,19 @@ class LimitedClient(BaseMusicClient):
                     total += len(chunk)
                     if total > MAX or time.monotonic() > deadline:
                         raise ValueError('limit')
+                    with LOCK:
+                        ACTIVE[self.key] = (total, length)
                     yield chunk
         response.iter_content = limited
         return response
 
 
-def download(row):
+def download(row, key):
     url = resolve(row)
     with tempfile.TemporaryDirectory() as folder:
         client = LimitedClient(work_dir=folder, disable_print=True, max_retries=1)
         client.target, client.page = url, row['page']
+        client.key = key
         track = SongInfo(source=client.source, song_name='track', identifier='1', ext='mp3',
                          download_url=url, download_url_status={'ok': True}, work_dir=folder)
         result = client.download([track], num_threadings=1, auto_supplement_song=False)
@@ -200,7 +205,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
-        if not SLOTS.acquire(blocking=False):
+        limited = self.path != '/progress'
+        if limited and not SLOTS.acquire(blocking=False):
             return self.reply(429, {'message': '下载任务较多，请稍后再试'})
         try:
             self.connection.settimeout(15)
@@ -210,11 +216,26 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if self.path == '/search':
                 return self.reply(200, search(body))
+            key = (body['uid'], body.get('ticket'))
+            if self.path == '/progress':
+                with LOCK:
+                    loaded, total = ACTIVE.get(key, (0, 0))
+                return self.reply(200, {'loaded': loaded, 'total': total})
             with LOCK:
                 item = TICKETS.get(body.get('ticket'))
             if self.path != '/download' or not item or item[0] < time.monotonic() or item[1] != body['uid']:
                 return self.reply(404, {'message': '结果已失效，请重新搜索'})
-            self.reply(200, download(item[2]))
+            with LOCK:
+                busy = key in ACTIVE
+                if not busy:
+                    ACTIVE[key] = (0, 0)
+            if busy:
+                return self.reply(409, {'message': '此版本正在下载'})
+            try:
+                self.reply(200, download(item[2], key))
+            finally:
+                with LOCK:
+                    ACTIVE.pop(key, None)
         except PermissionError as err:
             self.reply(403, {'message': str(err)})
         except (BrokenPipeError, ConnectionResetError):
@@ -222,7 +243,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self.reply(502, {'message': '音源暂不可用、文件不完整或超过 50 MB，请尝试其他版本'})
         finally:
-            SLOTS.release()
+            if limited:
+                SLOTS.release()
 
 
 if __name__ == '__main__':

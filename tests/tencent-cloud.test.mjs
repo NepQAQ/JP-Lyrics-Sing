@@ -56,7 +56,11 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
     assert.equal(response.status, expected, route);
     assert.equal(response.headers.get('X-SE-NO-Cloud'), 'shanghai');
     if (expected === 204) return response.headers;
-    if (response.headers.get('Content-Type').startsWith('audio/')) return Buffer.from(await response.arrayBuffer());
+    if (response.headers.get('Content-Type').startsWith('audio/')) {
+      const body = Buffer.from(await response.arrayBuffer());
+      assert.equal(response.headers.get('Content-Length'), String(body.length));
+      return body;
+    }
     return response.json();
   }
   assert.deepEqual((await call('cloud/status')).cloud, { auth: true, sync: true, audio: true, storage: 'sqlite' });
@@ -82,11 +86,14 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   const { token: other } = await call('auth/register', 'POST', '', bob);
   env.musicdlIds = new Set([uid]);
   const search = 'cloud/musicdl/search', download = 'cloud/musicdl/download';
+  const progress = 'cloud/musicdl/progress';
   assert.equal((await call('auth/me', 'GET', token)).user.musicdl, true);
   assert.equal((await call('auth/me', 'GET', other)).user.musicdl, undefined);
   await call(search, 'POST', '', { q: 'test' }, 401);
   await call(search, 'POST', other, { uid, q: 'test' }, 403);
   await call(download, 'POST', other, { ticket: 'a'.repeat(40) }, 403);
+  await call(progress, 'POST', other, { ticket: 'a'.repeat(40), uid }, 403);
+  await call(progress, 'POST', token, { ticket: 'invalid' }, 400);
   await call(download, 'POST', token, { ticket: 'https://example.com' }, 400);
   await call(search, 'POST', token, { q: '  ' }, 400);
   await call(search, 'POST', token, { q: 'test' }, 403, 'https://other.invalid');
@@ -94,6 +101,10 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   assert.equal(globalThis.fetch.mock.callCount(), 0);
   globalThis.fetch.mock.mockImplementation((url, init) => {
     assert.equal(init.headers.Authorization, undefined);
+    if (url.endsWith('/progress')) {
+      assert.deepEqual(JSON.parse(init.body), { ticket: 'a'.repeat(40), uid });
+      return Promise.resolve(Response.json({ loaded: 7, total: 10 }));
+    }
     if (url.endsWith('/search')) {
       assert.deepEqual(JSON.parse(init.body), { q: 'test', uid });
       return Promise.resolve(Response.json({ results: [] }));
@@ -102,7 +113,9 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   });
   assert.deepEqual(await call(search, 'POST', token, { uid: 'wrong', q: 'test', url: 'bad' }, 200, android), { results: [] });
   assert.deepEqual(await call(download, 'POST', token, { ticket: 'a'.repeat(40) }), data);
-  assert.equal(globalThis.fetch.mock.callCount(), 2);
+  assert.deepEqual(await call(progress, 'POST', token, { ticket: 'a'.repeat(40), uid: 'wrong' }, 200, android),
+    { loaded: 7, total: 10 });
+  assert.equal(globalThis.fetch.mock.callCount(), 3);
   globalThis.fetch.mock.resetCalls();
   globalThis.fetch.mock.mockImplementation(() => { throw Error('Unexpected outbound fetch'); });
   for (let n = 1; n <= 5; n++) {

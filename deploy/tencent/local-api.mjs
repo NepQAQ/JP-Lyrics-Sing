@@ -101,13 +101,14 @@ export function localApi(env, db) {
     const user = get('SELECT id,username,email FROM users WHERE id=?', uid);
     if (!user) throw new ApiError(401, 'UNAUTHORIZED', '账号不存在');
     if (path === '/api/auth/me' && method === 'GET') return { user: profile(user) };
-    if (path === '/api/cloud/musicdl/search' || path === '/api/cloud/musicdl/download') {
+    if (/^\/api\/cloud\/musicdl\/(search|download|progress)$/.test(path)) {
       if (!enabled(uid)) throw new ApiError(403, 'FORBIDDEN', '此账号未开通音频获取');
       if (method !== 'POST') throw new ApiError(405, 'METHOD_NOT_ALLOWED', '请使用 POST');
       const input = await readJsonBody(request, 4096);
       const download = path.endsWith('/download');
+      const progress = path.endsWith('/progress');
       const payload = { uid };
-      if (download) {
+      if (download || progress) {
         if (!/^[0-9a-f]{40}$/.test(String(input?.ticket))) throw new ApiError(400, 'BAD_REQUEST', '请选择搜索结果');
         payload.ticket = String(input.ticket);
       } else {
@@ -117,9 +118,9 @@ export function localApi(env, db) {
       }
       const bucket = uid + path;
       const times = (mdlBuckets.get(bucket) || []).filter(t => t > Date.now() - 60000);
-      if (times.length >= (download ? 8 : 18)) throw new ApiError(429, 'RATE_LIMITED', '请求频繁，请稍后重试');
+      if (times.length >= (progress ? 180 : download ? 8 : 18)) throw new ApiError(429, 'RATE_LIMITED', '请求频繁，请稍后重试');
       mdlBuckets.set(bucket, [...times, Date.now()]);
-      const upstream = await fetch('http://127.0.0.1:18768/' + (download ? 'download' : 'search'), {
+      const upstream = await fetch('http://127.0.0.1:18768/' + (progress ? 'progress' : download ? 'download' : 'search'), {
         method: 'POST', body: JSON.stringify(payload), redirect: 'error',
         headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(download ? 95000 : 16000),
       }).catch(() => { throw new ApiError(503, 'MUSICDL_OFFLINE', '音源服务暂不可用'); });
@@ -233,6 +234,7 @@ export function localApi(env, db) {
         if (!audio) throw new ApiError(404, 'AUDIO_NOT_FOUND', '云端不存在该音频文件');
         return new Response(audio.data, { headers: {
           ...headers, 'Content-Type': audioType(query.get('mime') || parseJsonSafe(row?.badges)?.audio?.mime || audio.mime),
+          'Content-Length': String(audio.data.byteLength),
           'X-Content-Type-Options': 'nosniff',
         } });
       }

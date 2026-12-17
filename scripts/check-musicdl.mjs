@@ -1,11 +1,9 @@
 // Isolated profile. No live network requests, credentials or production mutations.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { preview } from './preview.mjs';
 
 const server = preview().listen(0, '127.0.0.1');
-const sample = await readFile(new URL('../public/music/0.mp3', import.meta.url));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   for (const width of [390, 840, 1440]) {
@@ -26,7 +24,7 @@ try {
       if (path.includes('/auth/')) return reply({ user: { id: account, username: account, musicdl: account !== 'guest' }, token: 'fixture' });
       if (path.endsWith('/musicdl/search')) return reply({ results: [{ title: 'example', source: 'ccMixter', artist: 'test',
         note: 'CC BY', ticket: '1'.repeat(40), page: 'https://ccmixter.org/' }], failed: [] });
-      if (path.endsWith('/musicdl/download')) return route.fulfill({ headers, body: sample, contentType: 'audio/mpeg' });
+      if (path.endsWith('/musicdl/progress')) return reply({ loaded: 7, total: 10 });
       if (req.method() === 'PUT') uploads.push(path);
       return reply({ cloud: { sync: false }, songs: [] });
     });
@@ -52,12 +50,30 @@ try {
     await page.waitForSelector('#mdl-controls', { timeout: 4000 });
     const before = await info();
     await page.click('#mdl-controls button');
+    await page.evaluate(async () => {
+      const original = window.fetch;
+      const bytes = new Uint8Array(await (await original('/music/0.mp3')).arrayBuffer());
+      window.fetch = async (url, options) => {
+        if (!String(url).endsWith('/musicdl/download')) return original(url, options);
+        await new Promise(resolve => { window.startTransfer = resolve; });
+        const stream = new ReadableStream({ start(controller) {
+          const n = Math.floor(bytes.length / 2);
+          controller.enqueue(bytes.slice(0, n));
+          window.finishTransfer = () => { controller.enqueue(bytes.slice(n)); controller.close(); };
+        } });
+        return new Response(stream, { headers: { 'Content-Length': bytes.length, 'Content-Type': 'audio/mpeg' } });
+      };
+    });
     await page.waitForSelector('.mdl-result button', { timeout: 5000 });
     assert.equal(await page.evaluate(() => {
       const el = document.querySelector('#dlg-musicdl .dlg-body');
       return el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth;
     }), true);
     await page.click('.mdl-result button');
+    await page.waitForFunction(() => document.getElementById('mdl-progress').value === 0.7, null, { timeout: 4000 });
+    await page.evaluate(() => window.startTransfer());
+    await page.waitForFunction(() => Math.abs(document.getElementById('mdl-progress').value - 0.5) < .01);
+    await page.evaluate(() => window.finishTransfer());
     await page.waitForFunction(() => document.querySelector('#audio').duration > 0, null, { timeout: 6000 });
     assert.deepEqual(await info(), { ...before, private: true });
     await logout();

@@ -10,10 +10,11 @@ const html = await readFile(path, 'utf8');
 if (!html.includes('</body>') || html.includes('id="site-icp"')) throw new Error('Expected fresh site HTML');
 const footer = '<a id="site-icp" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">苏ICP备2026103692号-1</a>';
 const style = `<style>
-  html body { padding-bottom: max(var(--player-safe), calc(21px + env(safe-area-inset-bottom, 0px))) }
+  html body:not(.focus) { padding-bottom: max(var(--player-safe), calc(16px + env(safe-area-inset-bottom, 0px))) }
+  body.focus[data-app="lyrics"] #site-icp { display: none }
   #site-icp {
     position: fixed; bottom: env(safe-area-inset-bottom, 0px); left: 50%; transform: translateX(-50%);
-    white-space: nowrap; color: var(--text-2); font: 12px/21px var(--font); text-decoration: none;
+    white-space: nowrap; color: var(--text-2); font: 11px/16px var(--font); text-decoration: none;
   }
   #site-icp:hover { text-decoration: underline }
 </style>`;

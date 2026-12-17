@@ -1,5 +1,6 @@
 // 曲库侧栏 + 导入本地歌曲（音频 / NCM / LRC）+ 歌曲信息编辑
 import { $, $$, h, escapeHTML, toast, bus, setStatus } from './util.js';
+import { fmtSize, progressLabel } from './download-progress.js';
 import { state } from './state.js';
 import { api } from './api.js';
 import { openSong, updateSongHeader } from './song.js';
@@ -42,18 +43,28 @@ function pulseCount(el) {
 
 let libraryRequest = 0;
 let latestLibraryLoad;
-export function refreshLibrary({deferRender=false}={}) {
+export function refreshLibrary({deferRender=false, background=false}={}) {
   // 启动时云端状态可能触发第二次刷新，打开上次歌曲前要等实际生效的请求。
-  latestLibraryLoad = loadLibrary(++libraryRequest,deferRender);
+  latestLibraryLoad = loadLibrary(++libraryRequest,deferRender,background);
   return latestLibraryLoad;
 }
 
-async function loadLibrary(request,deferRender) {
+async function loadLibrary(request,deferRender,background) {
   try {
     const rows = await api.songs();
     if (request !== libraryRequest) return latestLibraryLoad;
     const localAudio = cloudAudioReady() ? await api.audioIndex() : null;
     if (request !== libraryRequest) return latestLibraryLoad;
+    if (background && JSON.stringify(rows) === JSON.stringify(state.songs)) {
+      if (localAudio) {
+        const next = new Map(localAudio.map(r => [r.songId, r]));
+        const changed = rows.filter(s => next.get(s.id)?.size !== cacheIdx.get(s.id)?.size);
+        cacheIdx = next;
+        for (const song of changed) updateCacheRow(song.id);
+        if (changed.length) renderCacheSummary();
+      }
+      return;
+    }
     state.songs = rows;
     if (localAudio) cacheIdx = new Map(localAudio.map((r) => [r.songId, r]));
   } catch (e) {
@@ -190,6 +201,11 @@ function renderPlaylistItems(list, playlist, q, lang) {
 
 function renderLibrary() {
   if (drag) return; // 拖动中不重建列表
+  const expanded = new Set();
+  for (const [id, row] of libraryRows) {
+    if (row.item.classList.contains('expanded')) expanded.add(id);
+  }
+  libraryRows.clear();
   resetCoverList();
   const q = $('#lib-filter').value.trim().toLowerCase();
   const lang = $('#lib-lang')?.value || '';
@@ -248,6 +264,8 @@ function renderLibrary() {
       item.classList.toggle('expanded');
     });
     item.append(more);
+    if (expanded.has(s.id)) item.classList.add('expanded');
+    libraryRows.set(s.id, { item, song: s });
     const cw = cacheWidget(s);
     if (cw) item.querySelector('.lib-info').append(cw);
     const add = h('button', { type: 'button', class: 'icon-btn tiny lib-add-playlist', text: '＋', title: '添加到歌单', 'aria-label': '添加到歌单' });
@@ -264,7 +282,7 @@ function renderLibrary() {
     });
     item.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
-      if (e.target.closest('.lib-del, .lib-add-playlist, .lib-more')) return;
+      if (e.target.closest('.lib-del, .lib-add-playlist, .lib-more, .cache-btn')) return;
       e.preventDefault();
       open().catch(() => {});
     });
@@ -281,11 +299,28 @@ function renderLibrary() {
 let cacheIdx = new Map(); // songId → { size }（api.audioIndex()，不含 Blob）
 const downloads = new Map(); // songId → { loaded, total }（cache:progress 维护）
 
-function fmtSize(n) {
-  const v = Number(n) || 0;
-  if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
-  if (v >= 1024) return Math.round(v / 1024) + ' KB';
-  return v + ' B';
+// 进度事件只修改当前行的缓存区域，避免重建封面、滚动位置和菜单。
+const libraryRows = new Map();
+function updateCacheRow(id) {
+  const row = libraryRows.get(id);
+  if (!row) return;
+  const info = row.item.querySelector('.lib-info');
+  const previous = info.querySelector('.lib-cache');
+  if (previous?.classList.contains('st-downloading') && downloads.has(id)) {
+    paintProgress(previous, downloads.get(id));
+    return;
+  }
+  const widget = cacheWidget(row.song);
+  if (!widget) previous?.remove();
+  else if (previous) previous.replaceWith(widget);
+  else info.append(widget);
+}
+
+function paintProgress(wrap, { loaded, total }) {
+  const bar = wrap.querySelector('.mini-progress');
+  if (loaded && total) bar.value = Math.min(1, loaded / total);
+  else bar.removeAttribute('value');
+  wrap.querySelector('.cache-pct').textContent = progressLabel(loaded, total);
 }
 
 /** 本设备缓存状态：none（无音频）| cached | outdated（云端尺寸变了）| missing | downloading。 */
@@ -307,16 +342,15 @@ function cacheWidget(s) {
     btn.addEventListener('click', (e) => {
       e.stopPropagation(); // 防误触打开歌曲
       if (!confirm(`删除本设备上「${s.title || '未命名'}」的音频缓存？（云端文件不受影响，之后可重新下载）`)) return;
-      removeSongAudioCache(s.id).then(() => refreshLibrary()).catch(() => {});
+      removeSongAudioCache(s.id).catch(err => toast(err.message, { error: true }));
     });
     wrap.append(btn);
   } else if (st === 'downloading') {
-    const d = downloads.get(s.id);
-    const pct = d?.total ? Math.min(100, (d.loaded / d.total) * 100) : 0;
     wrap.append(
-      h('div', { class: 'mini-progress' }, h('div', { class: 'bar', style: `width:${pct.toFixed(1)}%` })),
-      h('span', { class: 'cache-pct', text: d?.total ? `${pct.toFixed(0)}%` : '…' }),
+      h('progress', { class: 'mini-progress', max: 1, 'aria-label': '音频下载进度' }),
+      h('span', { class: 'cache-pct' }),
     );
+    paintProgress(wrap, downloads.get(s.id));
   } else {
     const label = st === 'outdated' ? `↻ 更新 ${fmtSize(s.audioSize)}` : `⬇ ${fmtSize(s.audioSize)}`;
     const btn = h('button', {
@@ -325,11 +359,7 @@ function cacheWidget(s) {
     });
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      downloads.set(s.id, { loaded: 0, total: s.audioSize || 0 });
-      renderLibrary();
-      cacheSongAudio(s.id)
-        .catch(() => {}) // cache:error 已提示
-        .finally(() => { downloads.delete(s.id); renderLibrary(); });
+      cacheSongAudio(s.id).catch(() => {}); // cache:error 已提示
     });
     wrap.append(btn);
   }
@@ -832,29 +862,51 @@ export function initLibrary() {
   const maybeRefresh = () => {
     if (document.visibilityState !== 'visible' || Date.now() - lastRefresh < 5000 || drag) return;
     lastRefresh = Date.now();
-    refreshLibrary();
+    refreshLibrary({ background: true });
   };
   window.addEventListener('focus', maybeRefresh);
   document.addEventListener('visibilitychange', maybeRefresh);
   setInterval(maybeRefresh, 30000);
   bus.on('library:refresh', refreshLibrary);
-  bus.on('audio:replace', replaceAudio);
-  // 本设备音频缓存：进度节流刷新列表、完成/失败收尾、云端状态或登录变化时重算徽章显隐
-  let pendingRender = false;
-  bus.on('cache:progress', ({ songId, loaded, total }) => {
-    downloads.set(songId, { loaded, total });
-    if (pendingRender) return;
-    pendingRender = true;
-    setTimeout(() => { pendingRender = false; renderLibrary(); }, 250);
+  bus.on('musicdl:changed', ({ songId }) => {
+    const song = state.songs.find(s => s.id === songId);
+    if (!song) return;
+    for (const row of $$('#lib-list .lib-item')) {
+      if (row.dataset.id === songId) row.querySelector('.lib-badges').innerHTML = songBadges(song).join('');
+    }
   });
-  bus.on('cache:changed', ({ songId }) => {
+  bus.on('audio:replace', replaceAudio);
+  const pending = new Set();
+  bus.on('cache:progress', ({ songId, loaded, total }) => {
+    const start = !downloads.has(songId);
+    downloads.set(songId, { loaded, total });
+    if (start) {
+      updateCacheRow(songId);
+      renderCacheSummary();
+    } else if (!pending.has(songId)) {
+      pending.add(songId);
+      requestAnimationFrame(() => {
+        pending.delete(songId);
+        if (downloads.has(songId)) updateCacheRow(songId);
+      });
+    }
+  });
+  const finish = songId => {
     downloads.delete(songId);
-    refreshLibrary().catch(() => {});
+    updateCacheRow(songId);
+    renderCacheSummary();
+  };
+  bus.on('cache:changed', ({ songId, size }) => {
+    if (size) cacheIdx.set(songId, { songId, size });
+    else cacheIdx.delete(songId);
+    finish(songId);
   });
   bus.on('cache:error', ({ songId, error }) => {
-    downloads.delete(songId);
+    finish(songId);
     toast('音频下载失败：' + (error?.message || error), { error: true });
-    renderLibrary();
+  });
+  bus.on('auth:changed', () => {
+    for (const id of downloads.keys()) finish(id);
   });
   let showingAudio=cloudAudioReady();
   const updateBadges=()=>{
@@ -865,9 +917,12 @@ export function initLibrary() {
   };
   bus.on('cloud:status', updateBadges);
   bus.on('auth:changed', updateBadges);
-  $('#lib-download-all')?.addEventListener('click', () => {
+  $('#lib-download-all')?.addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
     cacheAllAudio()
       .then((n) => { if (n) toast(`已下载 ${n} 个音频到本设备`); })
-      .catch((e) => toast('全部下载失败：' + (e?.message || e), { error: true }));
+      .catch((e) => toast('全部下载失败：' + (e?.message || e), { error: true }))
+      .finally(() => { button.disabled = false; });
   });
 }

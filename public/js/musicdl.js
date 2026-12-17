@@ -4,8 +4,9 @@ import { api, proxyBase } from './api.js';
 import { authSession } from './auth.js';
 import { privateInfo, setPrivateOwner, usesPrivate, writePrivate } from './musicdl-cache.js';
 import { loadSongAudio } from './player.js';
+import { readAudio, progressLabel } from './download-progress.js';
 
-let dialog, field, results, note, controls, option, target, pending;
+let dialog, field, results, note, meter, controls, option, target, pending;
 let enabled = false;
 const button = (text, onclick) => h('button', { type: 'button', class: 'btn small', text, onclick });
 const caption = text => h('div', { class: 'muted small', text });
@@ -20,10 +21,11 @@ export function matchImported(song) {
   openMatcher();
 }
 
-function refresh() {
+function refresh(all = false) {
   if (state.song) loadSongAudio(state.song);
   if ($('#dlg-info').open) renderMusicdl();
-  bus.emit('library:refresh');
+  if (all) bus.emit('library:refresh');
+  else if (state.song) bus.emit('musicdl:changed', { songId: state.song.id });
 }
 
 export function renderMusicdl() {
@@ -85,6 +87,8 @@ async function search() {
   if (!q || !target) return;
   pending?.abort();
   const job = pending = new AbortController();
+  results.inert = false;
+  meter.hidden = true;
   note.textContent = '正在查询可用音源…';
   results.replaceChildren();
   try {
@@ -113,14 +117,40 @@ async function download(row) {
     (privateInfo(id) ? '会替换之前的 Musicdl 副本。' : '') +
     (state.song?.audio ? '原音频仍保留，可在歌曲信息中切换。' : ''))) return;
   const job = pending = new AbortController();
-  note.textContent = '正在获取「' + row.title + '」…';
+  note.textContent = '正在连接音源…';
+  meter.removeAttribute('value');
+  meter.hidden = false;
+  note.scrollIntoView({ block: 'nearest' });
   results.inert = true;
+  const ticket = { ticket: row.ticket };
+  let receiving = false;
+  function show(phase, loaded, total) {
+    if (!current(job)) return;
+    if (total > 0) meter.value = Math.min(1, loaded / total);
+    else meter.removeAttribute('value');
+    note.textContent = phase + ' · ' + progressLabel(loaded, total);
+  }
+  // 音源先在服务器下载和校验。查询只报告字节数，失败不应中断音频传输。
+  async function poll() {
+    if (receiving || !current(job)) return;
+    try {
+      const { loaded, total } = await (await request('progress', ticket, job)).json();
+      if (!receiving && loaded > 0) {
+        show(total && loaded >= total ? '正在校验音频' : '正在从音源获取', loaded, total);
+      }
+    } catch { /* a polling failure does not invalidate the download */ }
+    if (!receiving && current(job)) timer = setTimeout(poll, 750);
+  }
+  let timer = setTimeout(poll, 600);
   try {
-    const response = await request('download', { ticket: row.ticket }, job);
-    const blob = await response.blob();
+    const response = await request('download', ticket, job);
+    receiving = true;
+    show('正在传到本机', 0, 0);
+    const blob = await readAudio(response, (loaded, total) => show('正在传到本机', loaded, total));
     if (!current(job)) return;
     if (blob.type !== 'audio/mpeg' || !blob.size || blob.size > 50 * 1024 * 1024 ||
         blob.size !== Number(response.headers.get('content-length'))) throw Error('音频未完整下载');
+    note.textContent = '正在保存到本机…';
     const song = await api.rawSong(id);
     if (!current(job) || !song) return;
     await writePrivate(session.user.id, id, {
@@ -131,7 +161,14 @@ async function download(row) {
     refresh();
     toast('已绑定本机音频，原歌词与云端音频不变');
   } catch (e) { if (current(job)) note.textContent = e.message; }
-  finally { if (pending === job) results.inert = false; }
+  finally {
+    receiving = true;
+    clearTimeout(timer);
+    if (pending === job) {
+      results.inert = false;
+      meter.hidden = true;
+    }
+  }
 }
 
 export function initMusicdl() {
@@ -142,13 +179,14 @@ export function initMusicdl() {
   $('#sr-bind-row').after(row);
   field = h('input', { class: 'input', type: 'search', maxlength: 120, 'aria-label': '匹配歌名或歌手' });
   note = h('div', { class: 'small', role: 'status' });
+  meter = h('progress', { id: 'mdl-progress', hidden: true, max: 1, 'aria-label': '匹配音频下载进度' });
   results = h('div', { id: 'mdl-results' });
   dialog = h('dialog', { id: 'dlg-musicdl', class: 'dlg', 'aria-labelledby': 'mdl-title' },
     h('div', { class: 'dlg-head' }, h('h3', { id: 'mdl-title' }), button('关闭', () => dialog.close())),
     h('div', { class: 'dlg-body' },
       caption('Musicdl · 仅限个人获授权的音频。本机副本不上传、不共享。'),
       h('form', { onsubmit: e => { e.preventDefault(); search(); } }, field, h('button', { type: 'submit', class: 'btn small', text: '搜索' })),
-      note, results));
+      note, meter, results));
   document.body.append(dialog);
   dialog.addEventListener('close', () => {
     pending?.abort();
@@ -169,12 +207,12 @@ export function initMusicdl() {
     controls.hidden = row.hidden = true;
     const session = authSession();
     const ready = setPrivateOwner(user?.musicdl ? user.id : null);
-    if (previous) refresh();
+    if (previous) refresh(true);
     try { await ready; } catch { toast('无法读取本机音频缓存'); return; }
     if (!session || session !== authSession() || user?.musicdl !== true) return;
     enabled = true;
     row.hidden = false;
-    if (usesPrivate(state.song)) refresh();
+    if (usesPrivate(state.song)) refresh(true);
     else { renderMusicdl(); bus.emit('library:refresh'); }
   });
 }

@@ -15,7 +15,7 @@ const android = 'https://dev.jpop.nepqaq.asia';
 
 export function loadConfig(dir = process.env.CREDENTIALS_DIRECTORY) {
   const config = {
-    ALLOWED_ORIGINS: origin + ',' + android,
+    ALLOWED_ORIGINS: [origin, android, 'https://jpop.nepqaq.asia'].join(','),
     JWT_SECRET: readFileSync(`${dir}/jwt`, 'utf8').trim(),
     PBKDF2_ITERATIONS: 600000,
   };
@@ -45,7 +45,7 @@ export function createCloudServer(config, db) {
         init.body = Readable.toWeb(req);
         init.duplex = 'half';
       }
-      const response = await handleCloudApi(new Request(url, init), url);
+      const response = await handleCloudApi(new Request(url, init), url, req.headers.host === 'dev.jpop.nepqaq.asia');
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (response.body) await pipeline(Readable.fromWeb(response.body), res);
       else res.end();

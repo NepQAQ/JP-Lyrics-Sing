@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { get as httpGet } from 'node:http';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,7 +59,14 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
     if (response.headers.get('Content-Type').startsWith('audio/')) return Buffer.from(await response.arrayBuffer());
     return response.json();
   }
-  assert.equal((await call('cloud/status')).cloud.storage, 'sqlite');
+  assert.deepEqual((await call('cloud/status')).cloud, { auth: true, sync: true, audio: true, storage: 'sqlite' });
+  const [response] = await once(httpGet(base + 'cloud/status', { headers: { Host: 'dev.jpop.nepqaq.asia' } }), 'response');
+  let json = '';
+  for await (const chunk of response) json += chunk;
+  assert.deepEqual(JSON.parse(json).cloud, {
+    auth: true, sync: true, audio: true, storage: 'sqlite', dataverse: true, sharepoint: true,
+  });
+  await call('cloud/status', 'GET', '', undefined, 200, 'https://jpop.nepqaq.asia');
   await call('cloud/status', 'GET', '', undefined, 403, 'https://other.invalid');
   const android = 'https://dev.jpop.nepqaq.asia';
   assert.equal((await call('cloud/audio', 'OPTIONS', '', undefined, 204, android)).get('Access-Control-Allow-Origin'), android);

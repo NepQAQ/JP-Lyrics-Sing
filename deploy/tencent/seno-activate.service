@@ -1,0 +1,7 @@
+[Unit]
+Description=SE-NO! validate DNS and enable HTTPS on the Shanghai sites
+After=network-online.target nginx.service seno-music.service seno-cloud.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/seno-activate 150.158.120.43
+TimeoutStartSec=600

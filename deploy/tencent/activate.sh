@@ -1,37 +1,80 @@
 #!/bin/bash
-# One-time cutover on the Shanghai host. The old site remains available.
+# Activate HTTPS on the Shanghai host after public DNS has converged.
 set -eu
-host=www.nepqaq.asia
 ip=${1:?Expected public IPv4 address}
 enabled=/etc/nginx/sites-enabled
 base=/etc/nginx/sites-available
 exec 9>/run/seno-activate.lock
 flock -n 9 || exit 0
-if test -f "$enabled/seno-https"; then exit 0; fi
-for resolver in @keira.ns.cloudflare.com @matt.ns.cloudflare.com ""; do
-    test "$(dig $resolver "$host" A +short +time=4 +tries=1)" = "$ip" || exit 0
-    test -z "$(dig $resolver "$host" AAAA +short +time=4 +tries=1)" || exit 0
+# Use the current delegation, including after a change of DNS provider.
+# Fail closed on SERVFAIL / NXDOMAIN, even for the expected empty AAAA answer.
+check_dns() {
+    local resolver=$1 type answer
+    for type in A AAAA; do
+        answer=$(dig ${resolver:+"@$resolver"} "$host" "$type" +time=4 +tries=1 +noall +comments +answer) || return 1
+        grep -q 'status: NOERROR,' <<<"$answer" || return 1
+        if [[ -n "$resolver" ]]; then
+            grep -Eq '^;; flags: .* aa[ ;]' <<<"$answer" || return 1
+        fi
+        if [[ "$type" == A ]]; then
+            [[ $(awk '$4=="A"{print $5}' <<<"$answer") == "$ip" ]] || return 1
+        else
+            [[ -z $(awk '$4=="AAAA"{print $5}' <<<"$answer") ]] || return 1
+        fi
+    done
+}
+# Serve the old hostnames only after each has moved to this machine.
+# A failing validation on one hostname must not prevent another from starting.
+mapfile -t servers < <(dig nepqaq.asia NS +short +time=4 +tries=1 | sort -u)
+(( ${#servers[@]} >= 2 )) || exit 0
+for server in "${servers[@]}"; do
+    [[ "$server" =~ ^[a-zA-Z0-9.-]+\.$ ]] || exit 0
 done
-curl --fail --silent --max-time 6 http://127.0.0.1:18800/api/health | grep -q '"ok":true'
-curl --fail --silent --max-time 6 http://127.0.0.1:18800/api/cloud/status | grep -q '"storage":"sqlite"'
-curl --fail --silent --max-time 6 http://127.0.0.1:18800/ | grep 'id="site-icp"' >/dev/null
-# Bound ACME retries in case a provider is still propagating DNS.
-marker=/var/lib/letsencrypt/seno-attempt
-mkdir -p /var/lib/letsencrypt
-if test -f "$marker" && test -n "$(find "$marker" -mmin -30)"; then exit 0; fi
-touch "$marker"
-certbot certonly --webroot -w /var/www/seno-acme -d "$host" --non-interactive \
-    --agree-tos --register-unsafely-without-email --keep-until-expiring
-mv "$enabled/seno-stage" "$base/seno-stage"
-mv "$enabled/seno-tls-check" "$base/seno-tls-check"
-ln -s "$base/seno-https" "$enabled/seno-https"
-if ! nginx -t || ! systemctl reload nginx; then
-    unlink "$enabled/seno-https"
-    mv "$base/seno-stage" "$enabled/seno-stage"
-    mv "$base/seno-tls-check" "$enabled/seno-tls-check"
-    exit 1
+activate_host() {
+    local host=$1 site=$2 server marker
+    if ! test -f "$enabled/$site"; then
+        check_dns "" || return 0
+        for server in "${servers[@]}"; do check_dns "$server" || return 0; done
+        curl -fsS --max-time 6 http://127.0.0.1:18766/api/health | grep -q '"ok":true'
+        curl -fsS --max-time 6 http://127.0.0.1:18767/api/cloud/status | grep -q '"storage":"sqlite"'
+        grep -q 'id="site-icp"' /opt/se-no/current/public/index.html
+        mkdir -p /var/lib/letsencrypt
+        marker=/var/lib/letsencrypt/seno-attempt-$host
+        if test -f "$marker" && test -n "$(find "$marker" -mmin -30)"; then return 0; fi
+        touch "$marker"
+        certbot certonly --webroot -w /var/www/seno-acme -d "$host" --cert-name "$host" --non-interactive \
+            --agree-tos --register-unsafely-without-email --keep-until-expiring
+        if [[ "$site" == seno-https ]]; then
+            mv "$enabled/seno-stage" "$base/seno-stage"
+            mv "$enabled/seno-tls-check" "$base/seno-tls-check"
+        else
+            # Only duplicate the named vhost. The www site owns the global rate limit zones.
+            {
+                echo 'server {'
+                sed -n '/^    listen 443 ssl http2;/,$p' "$base/seno-https" |
+                    sed -e "s/server_name www.nepqaq.asia;/server_name $host;/" \
+                        -e "s|/live/www.nepqaq.asia/|/live/$host/|g"
+            } > "$base/$site"
+        fi
+        ln -s "$base/$site" "$enabled/$site"
+        if ! nginx -t || ! systemctl reload nginx; then
+            unlink "$enabled/$site"
+            if [[ "$site" == seno-https ]]; then
+                mv "$base/seno-stage" "$enabled/seno-stage"
+                mv "$base/seno-tls-check" "$enabled/seno-tls-check"
+            fi
+            return 1
+        fi
+        sleep 2
+    fi
+    curl -fsS --max-time 8 --resolve "$host:443:127.0.0.1" "https://$host/api/health" | grep -q '"ok":true'
+    curl -fsS --max-time 8 --resolve "$host:443:127.0.0.1" "https://$host/api/cloud/status" | grep -q '"storage":"sqlite"'
+}
+
+activate_host www.nepqaq.asia seno-https
+test -f "$enabled/seno-https" || exit 0
+activate_host jpop.nepqaq.asia seno-legacy
+activate_host dev.jpop.nepqaq.asia seno-legacy-dev
+if test -f "$enabled/seno-legacy" && test -f "$enabled/seno-legacy-dev"; then
+    systemctl disable --now seno-activate.timer
 fi
-sleep 2
-curl --fail --silent --resolve "$host:443:127.0.0.1" "https://$host/api/health" | grep -q '"ok":true'
-curl --fail --silent --resolve "$host:443:127.0.0.1" "https://$host/api/cloud/status" | grep -q '"storage":"sqlite"'
-systemctl disable --now seno-activate.timer

@@ -83,11 +83,13 @@ export function localApi(env, db) {
     return { user, token: await issueUserToken(user, env) };
   }
 
-  async function route(request, url, headers) {
+  async function route(request, url, headers, legacyAndroid) {
     const path = url.pathname.replace(/\/+$/, '');
     const method = request.method;
     if (path === '/api/cloud/status' && method === 'GET') {
-      return { cloud: { auth: true, sync: true, audio: true, storage: 'sqlite' } };
+      // Older Android clients use provider names as feature flags on their original API host.
+      const legacy = legacyAndroid ? { dataverse: true, sharepoint: true } : {};
+      return { cloud: { auth: true, sync: true, audio: true, storage: 'sqlite', ...legacy } };
     }
     if (method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
       return authenticate(request, path.endsWith('/register'));
@@ -194,7 +196,7 @@ export function localApi(env, db) {
     throw new ApiError(404, 'NOT_FOUND', '云同步接口不存在');
   }
 
-  return async (request, url) => {
+  return async (request, url, legacyAndroid = false) => {
     const opts = { request, env, cors: CLOUD_CORS };
     try {
       const origin = request.headers.get('Origin');
@@ -203,7 +205,7 @@ export function localApi(env, db) {
       }
       const headers = corsHeaders(request, env, CLOUD_CORS);
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-      const result = await route(request, url, headers);
+      const result = await route(request, url, headers, legacyAndroid);
       return result instanceof Response ? result : jsonResponse(result, opts);
     } catch (err) {
       return errorResponse(err, request, env, { cors: CLOUD_CORS, internalMessage: '云同步服务暂时不可用' });

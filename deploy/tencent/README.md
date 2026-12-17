@@ -9,7 +9,11 @@
 - `seno-music.service` 绑定回环地址的 18766 端口。原私有预览占用 18765，两个服务互不替换。
 - `seno-cloud.service` 使用 `seno` 系统用户，绑定回环地址的 18767 端口。仅允许回环网络。数据库为 `/var/lib/se-no/library.db`，目录权限 0700。用 systemd LoadCredential 读取 `/etc/se-no/jwt`（root 0600，首次用 openssl rand -hex 48 生成，升级时沿用）。运行时无需微软凭据。
 - `http.conf` 为证书验证保留路径，其他 HTTP 请求跳转到 HTTPS。`site.conf` 对应正式的 HTTPS 配置。
-- 首次启用时，服务器上的 `seno-activate.timer` 调用 `activate.sh`。脚本依赖预先配置的 `seno-stage` 回环测试站和 `seno-tls-check` 拒绝握手站。权威 DNS 和本机解析一致后，使用 Certbot 验证域名并切换站点。正常续期由 `certbot.timer` 和 nginx 重载钩子处理。
+- 首次启用时，服务器上的 `seno-activate.timer` 通过 `seno-activate.service` 调用 `activate.sh`。脚本依赖预先配置的 `seno-stage` 回环测试站和 `seno-tls-check` 拒绝握手站。权威 DNS 和本机解析一致后，使用 Certbot 验证域名并切换站点。正常续期由 `certbot.timer` 和 nginx 重载钩子处理。
+
+## DNSPod 切换
+
+先核对原服务商的记录，在 DNSPod 预置 `www`、`jpop` 和 `dev.jpop` 三个主机名的 A 记录，指向上海主机。核对其他业务的解析记录和 DNSSEC，再修改域名注册商的权威服务器。不要复制原代理的出口 IP。激活程序根据当前 NS 查询各权威服务器，要求对应域名只有指定的 IPv4 地址并且没有 AAAA 记录。先启用 www，再为另外两个入口分别申请证书。三个入口共用上海数据库，保留浏览器各自的本地存储。老版 Android 在 dev.jpop 请求的 dataverse 和 sharepoint 字段仅用于功能检测，实际存储以 storage 为准。
 
 ## 一次性导入
 

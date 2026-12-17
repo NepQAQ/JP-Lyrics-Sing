@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import worker from '../../worker/src/index.js';
 
 const origin = 'https://www.nepqaq.asia';
-const env = { ALLOWED_ORIGINS: origin + ',https://dev.jpop.nepqaq.asia' };
+const env = { ALLOWED_ORIGINS: origin + ',https://dev.jpop.nepqaq.asia,https://jpop.nepqaq.asia' };
 createServer(async (req, res) => {
   try {
     if (!req.url.startsWith('/api/')) return res.writeHead(404).end();

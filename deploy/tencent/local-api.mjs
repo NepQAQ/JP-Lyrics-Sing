@@ -92,7 +92,8 @@ export function localApi(env, db) {
     if (path === '/api/cloud/status' && method === 'GET') {
       // Older Android clients use provider names as feature flags on their original API host.
       const legacy = legacyAndroid ? { dataverse: true, sharepoint: true } : {};
-      return { cloud: { auth: true, sync: true, audio: true, storage: 'sqlite', ...legacy } };
+      return { cloud: { auth: true, sync: true, audio: true, storage: 'sqlite', ...legacy,
+        ...(env.cos ? { audioDelivery: 'cos' } : {}) } };
     }
     if (method === 'POST' && ['/api/auth/register', '/api/auth/login'].includes(path)) {
       return authenticate(request, path.endsWith('/register'));
@@ -228,9 +229,16 @@ export function localApi(env, db) {
       const row = songRow(uid, id);
       const audioPath = row?.audioPath || own;
       if (method === 'GET') {
-        const audio = row?.audioPath
-          ? get('SELECT data,mime FROM audio WHERE path=?', audioPath)
-          : get('SELECT data,mime FROM audio WHERE path=? AND NOT EXISTS (SELECT 1 FROM songs WHERE audioPath=?)', own, own);
+        // The caller selects a song, never a COS key. Both delivery modes use
+        // the same owner/shared-reference check, including orphan audio.
+        const allowed = 'a.path=? AND (? OR NOT EXISTS (SELECT 1 FROM songs WHERE audioPath=a.path))';
+        const params = [audioPath, row?.audioPath ? 1 : 0];
+        if (env.cos && query.get('delivery') === 'direct') {
+          const copy = get('SELECT hash,length(a.data) size FROM audio a JOIN cos_audio USING(path) ' +
+            'JOIN cos_objects USING(hash) WHERE verified IS NOT NULL AND ' + allowed, ...params);
+          if (copy) return { url: env.cos.download(copy.hash), size: copy.size, sha256: copy.hash };
+        }
+        const audio = get('SELECT data,mime FROM audio a WHERE ' + allowed, ...params);
         if (!audio) throw new ApiError(404, 'AUDIO_NOT_FOUND', '云端不存在该音频文件');
         return new Response(audio.data, { headers: {
           ...headers, 'Content-Type': audioType(query.get('mime') || parseJsonSafe(row?.badges)?.audio?.mime || audio.mime),

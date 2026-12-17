@@ -15,12 +15,28 @@ try {
       const original = window.fetch;
       window.count = 0;
       window.fetch = async (url, options = {}) => {
+        if (String(url).startsWith('https://fixture-111111.cos.ap-shanghai.myqcloud.com/')) {
+          window.directCount++;
+          window.leaked = !!new Headers(options.headers).get('Authorization') || options.credentials !== 'omit';
+          const bytes = new Uint8Array(4000);
+          if (window.corrupt) bytes[0] = 1;
+          return new Response(bytes, { headers: { 'Content-Type': 'audio/mpeg', 'Content-Length': '4000' } });
+        }
         const path = new URL(url, location.href).pathname;
         if (!path.startsWith('/api/')) return original(url, options);
         if (path.includes('/auth/')) return Response.json({ user: { id: 'u', username: 'test' }, token: 'fixture' });
         if (path.endsWith('/cloud/audio')) {
           if (options.method && options.method !== 'GET') throw Error('Unexpected upload');
           window.count++;
+          if (window.direct && String(url).includes('delivery=direct')) {
+            const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(4000));
+            const sha256 = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, '0')).join('');
+            return Response.json({ url: 'https://fixture-111111.cos.ap-shanghai.myqcloud.com/audio-v1/' + sha256, sha256, size: 4000 });
+          }
+          if (window.direct) {
+            window.fallbackCount++;
+            return new Response(new Uint8Array(4000), { headers: { 'Content-Type': 'audio/mpeg' } });
+          }
           if (window.fail) return new Response(null, { status: 404 });
           const headers = { 'Content-Type': 'audio/mpeg' };
           if (!window.noLength) headers['Content-Length'] = 4000;
@@ -92,6 +108,17 @@ try {
     await tick(2048, '2 KB');
     await page.evaluate(() => window.send(2048, true));
     await page.waitForSelector('.lib-item[data-id=second] .cache-btn.ok');
+    const stats = await page.evaluate(async () => {
+      window.direct = true;
+      window.directCount = window.fallbackCount = 0;
+      const { cacheSongAudio } = await import('/js/cloud.js');
+      await cacheSongAudio('first');
+      const clean = window.fallbackCount;
+      window.corrupt = true;
+      await cacheSongAudio('first');
+      return [window.directCount, window.leaked, clean, window.fallbackCount];
+    });
+    assert.deepEqual(stats, [2, false, 0, 1]);
     assert.equal(await page.evaluate(() => window.covers.every(c => c.isConnected)), true);
     assert.deepEqual(errors, []);
     console.log('Stable covers/menu, streamed %, deduplication, 404/retry, size fallback and batch bytes passed at', width);

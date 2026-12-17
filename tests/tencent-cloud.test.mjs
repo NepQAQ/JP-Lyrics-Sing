@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import { createPasswordRecord } from '../worker/src/auth.js';
 import { createCloudServer, loadConfig } from '../deploy/tencent/cloud.mjs';
 import { importSnapshot, openStore } from '../deploy/tencent/store.mjs';
+import { syncCos } from '../deploy/tencent/cos-sync.mjs';
+import { createCos } from '../deploy/tencent/cos.mjs';
 
 test('Shanghai migration, authentication, library isolation and shared audio work offline', async t => {
   const root = mkdtempSync(join(tmpdir(), 'seno-test-'));
@@ -135,6 +137,27 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   assert.deepEqual((await call('cloud/songs', 'GET', other)).songs, []);
   await call('cloud/songs/abc', 'GET', other, undefined, 404);
   await call('cloud/audio?songId=abc', 'GET', other, undefined, 404);
+  const fixture = { bucket: 'demo-111111111', secretId: 'fixture-id', secretKey: 'local-only-test-key' };
+  env.cos = createCos(fixture);
+  const remote = new Map();
+  const copies = {
+    upload: async (key, bytes) => remote.set(key, Buffer.from(bytes)),
+    verify: async (key, size) => {
+      assert.equal(remote.get(key).length, size);
+      assert.equal(createHash('sha256').update(remote.get(key)).digest('hex'), key);
+    },
+    remove: async key => remote.delete(key),
+  };
+  const direct = 'cloud/audio?delivery=direct&songId=';
+  assert.equal((await syncCos(db, copies)).ready, 1);
+  const ticket = await call(direct + 'abc', 'GET', token);
+  assert.equal(ticket.sha256, digest);
+  assert.equal(ticket.size, data.length);
+  assert.equal(new URL(ticket.url).pathname, '/audio-v1/' + digest);
+  assert.ok(new URL(ticket.url).searchParams.has('q-signature'));
+  await call(direct + 'abc', 'GET', '', undefined, 401);
+  await call(direct + 'abc', 'GET', other, undefined, 404);
+  assert.deepEqual(await call('cloud/audio?songId=abc', 'GET', token), data);
   await call('cloud/user-data', 'PUT', other, { configJson: { mode: 'dark' } });
   assert.equal((await call('cloud/user-data', 'GET', other)).configJson, '{"mode":"dark"}');
   const hit = await call('cloud/audio/lookup?title=星', 'GET', other);
@@ -142,10 +165,25 @@ test('Shanghai migration, authentication, library isolation and shared audio wor
   await call('cloud/songs/def', 'PUT', other, { title: '星', audioPath: path, lyricJson: { notes: '降调' } });
   await call('cloud/songs/abc', 'DELETE', token);
   await call('cloud/audio?songId=abc', 'GET', token, undefined, 404);
+  await call(direct + 'abc', 'GET', token, undefined, 404);
+  assert.equal((await call(direct + 'def', 'GET', other)).sha256, digest);
   assert.deepEqual(await call('cloud/audio?songId=def', 'GET', other), data);
   await call('cloud/audio?songId=def', 'DELETE', other);
   await call('cloud/audio?songId=def', 'GET', other, undefined, 404);
   await call('cloud/audio?songId=def', 'PUT', other, data);
   assert.deepEqual(await call('cloud/audio?songId=def', 'GET', other), data);
   assert.equal(globalThis.fetch.mock.callCount(), 0);
+  assert.deepEqual(await call(direct + 'def', 'GET', other), data);
+  assert.equal((await syncCos(db, copies)).copied, 0);
+  assert.equal((await call(direct + 'def', 'GET', other)).sha256, digest);
+  const replace = bytes => call('cloud/audio?songId=def', 'PUT', other, Buffer.from(bytes));
+  await replace([7, 8, 9]);
+  const race = await syncCos(db, { ...copies, verify: async () => replace([8, 9, 0]) });
+  assert.equal(race.ready, 0);
+  assert.deepEqual(await call(direct + 'def', 'GET', other), Buffer.from([8, 9, 0]));
+  assert.equal((await syncCos(db, copies)).ready, 1);
+  const current = await call(direct + 'def', 'GET', other);
+  assert.notEqual(current.sha256, digest);
+  await syncCos(db, copies, { now: Date.now() + 90000000, audit: true });
+  assert.deepEqual([...remote.keys()], [current.sha256]);
 });

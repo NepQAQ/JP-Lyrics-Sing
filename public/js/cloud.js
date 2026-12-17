@@ -790,12 +790,57 @@ async function putCloudAudio(songId, blob, mime, version) {
 
 async function downloadAudio(songId, mime, onProgress, expected, signal) {
   const url = `${proxyBase()}/api/cloud/audio?songId=${encodeURIComponent(songId)}&mime=${encodeURIComponent(mime || '')}`;
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${authToken()}` }, signal,
-  });
+  const session = authSession();
+  const options = { headers: { Authorization: `Bearer ${authToken()}` }, signal, cache: 'no-store' };
+  let response = await fetch(url + '&delivery=direct', options);
   if (response.status === 404) return null;
   await assertOk(response, '音频下载失败');
+  if (response.headers.get('content-type')?.startsWith('application/json')) {
+    const ticket = await response.json();
+    try {
+      return await readCosAudio(ticket, onProgress, signal);
+    } catch {
+      if (signal?.aborted || session !== authSession()) throw Error('下载已取消');
+      // 签名过期、网络不通或校验失败，使用同一账号的原下载接口重试一次。
+      onProgress?.(0, expected);
+      response = await fetch(url, options);
+      if (response.status === 404) return null;
+      await assertOk(response, '音频下载失败');
+    }
+  }
   return readAudio(response, onProgress, expected);
+}
+
+async function readCosAudio({ url, size, sha256 }, onProgress, signal) {
+  const target = new URL(url);
+  if (target.protocol !== 'https:' || !/^[a-z0-9-]+-\d+\.cos\.ap-shanghai\.myqcloud\.com$/.test(target.host) ||
+      !/^[a-f0-9]{64}$/.test(sha256) || target.pathname !== '/audio-v1/' + sha256 ||
+      !Number.isSafeInteger(size) || size <= 0 || size > 50 * 1024 * 1024) throw Error('音频链接无效');
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) throw Error('下载已取消');
+  signal?.addEventListener('abort', abort, { once: true });
+  let timeout = setTimeout(abort, 8000);
+  try {
+    // 仅发送短期签名，绝不携带 SE-NO! 登录信息。
+    const res = await fetch(target.href, { credentials: 'omit', referrerPolicy: 'no-referrer',
+      redirect: 'error', cache: 'no-store', signal: controller.signal });
+    if (!res.ok || Number(res.headers.get('content-length')) !== size) throw Error('音频长度不匹配');
+    const blob = await readAudio(res, (loaded, total) => {
+      clearTimeout(timeout);
+      timeout = setTimeout(abort, 15000);
+      onProgress?.(loaded, total);
+    }, size);
+    if (crypto.subtle) {
+      const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+      if (Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') !== sha256) throw Error('音频校验失败');
+    }
+    return blob;
+  } finally {
+    clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
+    controller.abort();
+  }
 }
 
 async function deleteCloudAudio(songId, version) {

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { isCloudPath } from '../../worker/src/cloud.js';
 import { openStore } from './store.mjs';
 import { localApi } from './local-api.mjs';
+import { loadCos } from './cos.mjs';
 import { assertJwtSecret } from '../../worker/src/auth.js';
 
 const origin = 'https://www.nepqaq.asia';
@@ -17,6 +18,7 @@ export function loadConfig(dir = process.env.CREDENTIALS_DIRECTORY) {
   const config = {
     ALLOWED_ORIGINS: [origin, android, 'https://jpop.nepqaq.asia'].join(','),
     JWT_SECRET: readFileSync(`${dir}/jwt`, 'utf8').trim(),
+    cos: process.env.SENO_COS_DIRECT === '1' ? loadCos(dir) : null,
     PBKDF2_ITERATIONS: 600000,
     musicdlIds: new Set((process.env.SENO_MUSICDL_IDS || '').split(',').filter(Boolean)),
   };

@@ -1,5 +1,14 @@
 # SE-NO! 上海站点
 
+## 私有音频直连
+
+上海 COS 提供已校验的音频下载。SQLite 保留原文件、账号、曲目和引用，负责同步及旧版兼容。上传沿用版本校验，通过后由独立任务异步复制。客户端传入 `delivery=direct` 时，只有当前账号可读取的音频才能获得有效期五分钟的签名。客户端不向 COS 发送应用令牌，下载失败或校验不符时使用原接口重试一次。请勿记录或分享完整的签名 URL。
+
+1. 在上海准备专用私有桶，选择普通标准存储。为三个应用来源分别允许 HTTPS GET、HEAD、Range，暴露 Content-Length、Content-Range、ETag。用无控制台权限的独立身份，仅授予桶内 `audio-v1/*` 的 GetObject、PutObject 和 DeleteObject。在服务器上把包含 `bucket`（带 APPID）、`secretId`、`secretKey` 的 JSON 保存为 root 专用的 `/etc/se-no/cos.json`，权限 0600。
+2. 在线备份数据库。安装本目录的 `seno-cos.service` 和 `seno-cos.timer`，重新加载 systemd 后先运行一次 service。任务创建两个索引表和一个失效触发器，按 SHA-256 去重，上传后回读验证。检查总数与就绪数一致、失败数为零。任务不能并发运行。
+3. 将 `cos-direct.conf` 安装为 `/etc/systemd/system/seno-cloud.service.d/cos-direct.conf`，重新加载 systemd，重启 seno-cloud，确认状态接口返回 `audioDelivery=cos`。启用并启动 timer，每次完成后约 30 秒再处理新数据。最后一条引用被删除的副本有至少一天清理宽限期。仅清理此任务跟踪的对象。
+4. 回滚直连时移出上述 drop-in，重新加载 systemd 并重启 seno-cloud。还原旧数据库或进行完整性复查时，先关闭直连、暂停 timer，等待正在运行的任务完成，用 service 相同的用户和凭据运行 `cos-sync.mjs --audit`。核对结果后再启用直连和 timer。
+
 ## 可选的个人音频匹配
 
 仅用于有权下载的私人非商业练习。服务端独立安装 [Musicdl 2.14.2](https://pypi.org/project/musicdl/2.14.2/)，适用 [PolyForm Noncommercial](https://github.com/CharlesPikachu/musicdl/blob/master/LICENSE)。它不包含在网页或 APK 内。各录音另受原站许可限制。添加其他音源前需审核该站的下载许可和域名。

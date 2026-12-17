@@ -1,0 +1,10 @@
+[Unit]
+Description=Pick up pending SE-NO! audio and retry failed copies
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=3s
+
+[Install]
+WantedBy=timers.target

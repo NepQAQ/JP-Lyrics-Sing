@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify and replicate SE-NO! audio to private Shanghai COS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=seno
+Group=seno
+UMask=0077
+StateDirectory=se-no
+StateDirectoryMode=0700
+WorkingDirectory=/opt/se-no/current
+ExecStart=/opt/jp-lyrics/runtime/bin/node deploy/tencent/cos-sync.mjs
+LoadCredential=cos.json:/etc/se-no/cos.json
+RestrictAddressFamilies=AF_UNIX AF_INET
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+LimitCORE=0
